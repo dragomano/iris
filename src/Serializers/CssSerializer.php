@@ -145,15 +145,22 @@ final readonly class CssSerializer
 
     private function serializeXyz(XyzColor $color): string
     {
-        $x = $color->x === null ? 'none' : (string) $color->x;
-        $y = $color->y === null ? 'none' : (string) $color->y;
-        $z = $color->z === null ? 'none' : (string) $color->z;
+        $x   = $color->x === null ? 'none' : (string) $color->x;
+        $y   = $color->y === null ? 'none' : (string) $color->y;
+        $z   = $color->z === null ? 'none' : (string) $color->z;
+        $css = sprintf('color(%s %s %s %s', $color->getSpace(), $x, $y, $z);
 
-        if ($color->alpha < 1.0) {
-            return sprintf('color(xyz-d65 %s %s %s / %.2f)', $x, $y, $z, $color->alpha);
+        if ($color->alpha === null) {
+            return $css . ' / none)';
         }
 
-        return sprintf('color(xyz-d65 %s %s %s)', $x, $y, $z);
+        if ($color->alpha >= 1.0) {
+            return $css . ')';
+        }
+
+        $alpha = round($color->alpha, 2) === $color->alpha ? sprintf('%.2F', $color->alpha) : (string) $color->alpha;
+
+        return $css . ' / ' . $alpha . ')';
     }
 
     private function serializeUnknown(ColorValueInterface $color): string

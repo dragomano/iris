@@ -10,6 +10,7 @@ use Bugo\Iris\Spaces\OklabColor;
 use Bugo\Iris\Spaces\OklchColor;
 use Bugo\Iris\Spaces\RgbColor;
 use Bugo\Iris\Spaces\XyzColor;
+use Bugo\Iris\Spaces\XyzWhitePoint;
 
 use function abs;
 use function atan2;
@@ -356,11 +357,11 @@ final readonly class SpaceConverter
         return [$this->hueFromNormalizedRgb($channels), $channels->min * 100.0, (1.0 - $channels->max) * 100.0];
     }
 
-    public function linSrgbToXyzD65(float $r, float $g, float $b): XyzColor
+    public function linSrgbToXyzD65(float $r, float $g, float $b, ?float $alpha = 1.0): XyzColor
     {
         [$x, $y, $z] = $this->multiply(self::M_LIN_SRGB_TO_XYZ, [$r, $g, $b]);
 
-        return new XyzColor(x: $x, y: $y, z: $z);
+        return new XyzColor(x: $x, y: $y, z: $z, alpha: $alpha);
     }
 
     /**
@@ -371,9 +372,9 @@ final readonly class SpaceConverter
         return $this->multiply(self::M_XYZ_TO_LIN_SRGB, [$xyz->x ?? 0.0, $xyz->y ?? 0.0, $xyz->z ?? 0.0]);
     }
 
-    public function srgbToXyzD65(float $r, float $g, float $b): XyzColor
+    public function srgbToXyzD65(float $r, float $g, float $b, ?float $alpha = 1.0): XyzColor
     {
-        return $this->linSrgbToXyzD65($this->linSrgb($r), $this->linSrgb($g), $this->linSrgb($b));
+        return $this->linSrgbToXyzD65($this->linSrgb($r), $this->linSrgb($g), $this->linSrgb($b), $alpha);
     }
 
     /**
@@ -388,7 +389,7 @@ final readonly class SpaceConverter
 
     public function rgbToXyzD65(RgbColor $rgb): XyzColor
     {
-        return $this->srgbToXyzD65($rgb->r ?? 0.0, $rgb->g ?? 0.0, $rgb->b ?? 0.0);
+        return $this->srgbToXyzD65($rgb->rValue(), $rgb->gValue(), $rgb->bValue(), $rgb->a);
     }
 
     public function rgbToXyzD50(RgbColor $rgb): XyzColor
@@ -396,14 +397,22 @@ final readonly class SpaceConverter
         return $this->xyzD65ToXyzD50($this->rgbToXyzD65($rgb));
     }
 
-    public function xyzD65ToRgb(XyzColor $xyz, float $opacity): RgbColor
+    public function xyzToRgb(XyzColor $xyz, ?float $opacity = null): RgbColor
+    {
+        return match ($xyz->whitePoint) {
+            XyzWhitePoint::D50 => $this->xyzD50ToRgb($xyz, $opacity),
+            XyzWhitePoint::D65 => $this->xyzD65ToRgb($xyz, $opacity),
+        };
+    }
+
+    public function xyzD65ToRgb(XyzColor $xyz, ?float $opacity = null): RgbColor
     {
         [$r, $g, $b] = $this->xyzD65ToSrgbChannels($xyz);
 
-        return new RgbColor(r: $r, g: $g, b: $b, a: $opacity);
+        return new RgbColor(r: $r, g: $g, b: $b, a: $opacity ?? $xyz->getAlpha());
     }
 
-    public function xyzD50ToRgb(XyzColor $xyz, float $opacity): RgbColor
+    public function xyzD50ToRgb(XyzColor $xyz, ?float $opacity = null): RgbColor
     {
         return $this->xyzD65ToRgb($this->xyzD50ToXyzD65($xyz), $opacity);
     }
@@ -513,7 +522,7 @@ final readonly class SpaceConverter
     {
         [$x, $y, $z] = $this->multiply(self::M_LIN_PROPHOTO_TO_XYZ_D50, [$r, $g, $b]);
 
-        return new XyzColor(x: $x, y: $y, z: $z);
+        return new XyzColor(x: $x, y: $y, z: $z, whitePoint: XyzWhitePoint::D50);
     }
 
     /**
@@ -620,14 +629,14 @@ final readonly class SpaceConverter
     {
         [$x, $y, $z] = $this->d65ToD50($xyz->x ?? 0.0, $xyz->y ?? 0.0, $xyz->z ?? 0.0);
 
-        return new XyzColor($x, $y, $z);
+        return new XyzColor($x, $y, $z, alpha: $xyz->alpha, whitePoint: XyzWhitePoint::D50);
     }
 
     public function xyzD50ToXyzD65(XyzColor $xyz): XyzColor
     {
         [$x, $y, $z] = $this->d50ToD65($xyz->x ?? 0.0, $xyz->y ?? 0.0, $xyz->z ?? 0.0);
 
-        return new XyzColor($x, $y, $z);
+        return new XyzColor($x, $y, $z, alpha: $xyz->alpha);
     }
 
     public function labF(float $value): float
@@ -649,7 +658,7 @@ final readonly class SpaceConverter
         $yr = $l > self::LAB_KAPPA * self::LAB_EPSILON ? (($l + self::LAB_DELTA) / self::LAB_SCALE) ** 3.0 : $l / self::LAB_KAPPA;
         $zr = $fz ** 3.0 > self::LAB_EPSILON ? $fz ** 3.0 : ((self::LAB_SCALE * $fz) - self::LAB_DELTA) / self::LAB_KAPPA;
 
-        return new XyzColor(x: $xr * self::D50_WHITE_X, y: $yr, z: $zr * self::D50_WHITE_Z);
+        return new XyzColor(x: $xr * self::D50_WHITE_X, y: $yr, z: $zr * self::D50_WHITE_Z, whitePoint: XyzWhitePoint::D50);
     }
 
     /**
@@ -672,11 +681,11 @@ final readonly class SpaceConverter
         ];
     }
 
-    public function xyzD50ToLab(XyzColor $xyz, float $alpha = 1.0): LabColor
+    public function xyzD50ToLab(XyzColor $xyz, ?float $alpha = null): LabColor
     {
         [$l, $a, $b] = $this->xyzD50ToLabChannels($xyz);
 
-        return new LabColor(l: $l, a: $a, b: $b, alpha: $alpha);
+        return new LabColor(l: $l, a: $a, b: $b, alpha: $alpha ?? $xyz->getAlpha());
     }
 
     /**
@@ -699,7 +708,7 @@ final readonly class SpaceConverter
     {
         [$l, $c, $h] = $this->xyzD50ToLchChannels($xyz);
 
-        return new LchColor(l: $l, c: $c, h: $h);
+        return new LchColor(l: $l, c: $c, h: $h, alpha: $xyz->getAlpha());
     }
 
     public function lchToXyzD50(float $l, float $c, float $h): XyzColor
@@ -735,7 +744,7 @@ final readonly class SpaceConverter
 
     public function rgbToLab(RgbColor $rgb): LabColor
     {
-        return $this->xyzD50ToLab($this->rgbToXyzD50($rgb), $rgb->a);
+        return $this->xyzD50ToLab($this->rgbToXyzD50($rgb));
     }
 
     public function labToRgb(LabColor $lab): RgbColor
@@ -748,7 +757,7 @@ final readonly class SpaceConverter
         $lch = $this->xyzD50ToLch($this->rgbToXyzD50($rgb));
 
         if ($this->isAchromaticRgb($rgb)) {
-            return new LchColor(l: $lch->l, c: 0.0, h: $lch->h);
+            return new LchColor(l: $lch->l, c: 0.0, h: $lch->h, alpha: $lch->alpha);
         }
 
         return $lch;
@@ -756,10 +765,10 @@ final readonly class SpaceConverter
 
     public function lchToRgb(LchColor $lch): RgbColor
     {
-        return $this->lchChannelsToRgb($lch->l ?? 0.0, $lch->c ?? 0.0, $lch->h ?? 0.0, 1.0);
+        return $this->lchChannelsToRgb($lch->l ?? 0.0, $lch->c ?? 0.0, $lch->h ?? 0.0, $lch->alpha);
     }
 
-    public function oklabToXyzD65(float $l, float $a, float $b): XyzColor
+    public function oklabToXyzD65(float $l, float $a, float $b, ?float $alpha = 1.0): XyzColor
     {
         [$lPrime, $mPrime, $sPrime] = $this->multiply(self::M_OKLAB_TO_LMS, [$l, $a, $b]);
 
@@ -769,7 +778,7 @@ final readonly class SpaceConverter
             $sPrime ** 3.0,
         ]);
 
-        return new XyzColor(x: $x, y: $y, z: $z);
+        return new XyzColor(x: $x, y: $y, z: $z, alpha: $alpha);
     }
 
     /**
@@ -786,11 +795,11 @@ final readonly class SpaceConverter
         return $this->lmsToOklab($this->cubeRoot($lLms), $this->cubeRoot($mLms), $this->cubeRoot($sLms));
     }
 
-    public function xyzD65ToOklab(XyzColor $xyz, float $alpha = 1.0): OklabColor
+    public function xyzD65ToOklab(XyzColor $xyz, ?float $alpha = null): OklabColor
     {
         [$l, $a, $b] = $this->xyzD65ToOklabChannels($xyz);
 
-        return new OklabColor(l: $l * 100.0, a: $a, b: $b, alpha: $alpha);
+        return new OklabColor(l: $l * 100.0, a: $a, b: $b, alpha: $alpha ?? $xyz->getAlpha());
     }
 
     /**
@@ -805,11 +814,11 @@ final readonly class SpaceConverter
         return [$l, $c, $h];
     }
 
-    public function xyzD65ToOklch(XyzColor $xyz, float $alpha = 1.0): OklchColor
+    public function xyzD65ToOklch(XyzColor $xyz, ?float $alpha = null): OklchColor
     {
         [$l, $a, $b] = $this->xyzD65ToOklabChannels($xyz);
 
-        return $this->oklabComponentsToOklch($l, $a, $b, $alpha);
+        return $this->oklabComponentsToOklch($l, $a, $b, $alpha ?? $xyz->getAlpha());
     }
 
     public function oklchToXyzD65(float $l, float $c, float $h): XyzColor
@@ -885,7 +894,7 @@ final readonly class SpaceConverter
 
         [$a, $b] = $this->polarToCartesian($oklch->c ?? 0.0, $oklch->h ?? 0.0);
 
-        return $this->xyzD50ToLch($this->xyzD65ToXyzD50($this->oklabToXyzD65($l, $a, $b)));
+        return $this->xyzD50ToLch($this->xyzD65ToXyzD50($this->oklabToXyzD65($l, $a, $b, $oklch->a)));
     }
 
     public function interpolateHue(float $h1, float $h2, float $p): float
@@ -1256,7 +1265,7 @@ final readonly class SpaceConverter
     }
 
     /** @deprecated Use xyzD50ToLab(). */
-    public function xyzD50ToLabColor(XyzColor $xyz, float $alpha = 1.0): LabColor
+    public function xyzD50ToLabColor(XyzColor $xyz, ?float $alpha = null): LabColor
     {
         return $this->xyzD50ToLab($xyz, $alpha);
     }
@@ -1280,7 +1289,7 @@ final readonly class SpaceConverter
     }
 
     /** @deprecated Use xyzD65ToOklab(). */
-    public function xyzD65ToOklabColor(XyzColor $xyz, float $alpha = 1.0): OklabColor
+    public function xyzD65ToOklabColor(XyzColor $xyz, ?float $alpha = null): OklabColor
     {
         return $this->xyzD65ToOklab($xyz, $alpha);
     }

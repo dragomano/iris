@@ -28,9 +28,10 @@ Iris supports the legacy CSS spaces and the modern color spaces used by `lab()`,
 | `LchColor`   | `lch`     | l (0-100), c, h (0-360), alpha (0-1)     |
 | `OklabColor` | `oklab`   | l (0-100), a, b, alpha (0-1)             |
 | `OklchColor` | `oklch`   | l (0-100), c, h (0-360), a (0-1)         |
-| `XyzColor`   | `xyz-*`   | x, y, z                                  |
+| `XyzColor`   | `xyz-*`   | x, y, z, alpha (0-1 or `null`)            |
 
-`XyzColor` is reused for both `xyz-d65` and `xyz-d50`; the white point depends on the method or route you call.
+`XyzColor` carries a white point. Its constructor defaults to `XyzWhitePoint::D65`.
+Conversions to XYZ D50 select `XyzWhitePoint::D50`.
 
 ## Channel scales and conventions
 
@@ -61,33 +62,6 @@ For extended HSL, use `SpaceRouter::convertChannels('srgb', 'hsl', ...)` or
 rotation for negative intermediate saturation. At exactly 0% or 100% lightness the numeric HSL
 result has zero hue and saturation. `ModelConverter::rgbToHslColor()` uses its legacy policy,
 retaining the calculated hue with zero saturation outside the 0–100 lightness range.
-
-## Migrating from 0.3
-
-`RgbColor` no longer accepts byte channels. Divide existing values by 255, or let `LiteralParser` do it:
-
-```php
-// before
-$color = new RgbColor(r: 255.0, g: 128.0, b: 0.0, a: 1.0);
-
-// after
-$color = new RgbColor(r: 1.0, g: 0.502, b: 0.0, a: 1.0);
-// or
-$color = (new LiteralParser())->toRgb('#ff8000');
-```
-
-Other breaking changes:
-
-- `CssSerializer::toCss()` now emits a percentage lightness for `oklab()` and `oklch()`, matching what it
-  already did for `lab()` and `lch()`. The previous bare-number form was not valid CSS.
-- `ColorMixResolver::mixHsl()`, `mixLab()`, `mixLch()`, `mixOklab()` and `mixOklch()` gained a
-  `$premultiplied` flag, mirroring `mixSrgb()`. `Serializer` enables it, so `color-mix()` results change
-  for colors with alpha below 1.
-- `color-mix(in srgb-linear, ...)` now interpolates in linear-light sRGB instead of gamma-encoded sRGB.
-- Percentage channels in `lch()`, `oklab()` and `oklch()` are resolved against the CSS Color 4 reference
-  ranges instead of being dropped.
-- `SpaceConverter::normalizedChannelsToOklch()` is deprecated in favor of `rgbToOklch()`; both now behave
-  identically.
 
 ## When to use what
 
@@ -136,6 +110,23 @@ echo $xyz->x;
 // sRGB channels -> XYZ D65 object
 $xyzFromChannels = $converter->srgbToXyzD65(1.0, 0.5, 0.0);
 ```
+
+Use `xyzToRgb()` to convert a typed XYZ color using its stored white point and alpha.
+
+```php
+$rgb = new RgbColor(0.2, 0.4, 0.7, 0.375);
+$xyzD50 = $converter->rgbToXyzD50($rgb);
+$xyzD65 = $converter->xyzD50ToXyzD65($xyzD50);
+$restored = $converter->xyzToRgb($xyzD65); // alpha is 0.375
+```
+
+`xyzD50ToRgb()` and `xyzD65ToRgb()` interpret coordinates in the space named by the method.
+Each XYZ-to-RGB method accepts an optional alpha override. For XYZ with a missing alpha,
+`$xyz->alpha` is `null` and `getAlpha()` returns the effective numeric value `0.0`.
+White-point adaptation preserves the raw alpha and uses zero for missing XYZ coordinates in
+the matrix calculation. For interpolation, capture missing components from the source
+`getChannels()` and `alpha` before converting so they can be carried to analogous channels.
+`CssSerializer` uses the stored white point and emits missing components as `none`.
 
 The `*Channels*` methods are the low-level channel API. Methods that accept color objects such as `RgbColor` or `OklchColor` remain object-oriented entry points; both operate on the same normalized sRGB channels, so `rgbToOklch()` and `oklchToRgb()` round-trip exactly.
 

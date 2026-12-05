@@ -15,6 +15,7 @@ use Bugo\Iris\Spaces\OklabColor;
 use Bugo\Iris\Spaces\OklchColor;
 use Bugo\Iris\Spaces\RgbColor;
 use Bugo\Iris\Spaces\XyzColor;
+use Bugo\Iris\Spaces\XyzWhitePoint;
 
 /**
  * Guards the contracts that used to be broken by the byte/normalized channel split:
@@ -137,6 +138,89 @@ describe('CSS Color 4 contract regressions', function (): void {
                 ->and($rgb->g)->toBeCloseTo(-0.2267419736, 1e-9)
                 ->and($rgb->b)->toBeCloseTo(-0.1501345809, 1e-9)
                 ->and($this->serializer->serialize('color(display-p3 1 0 0)', true))->toBe('#f00');
+        });
+    });
+
+    describe('XYZ white point and alpha', function (): void {
+        it('round-trips translucent sRGB through XYZ D50 and D65', function (): void {
+            $rgb = new RgbColor(118.0 / 255.0, 84.0 / 255.0, 205.0 / 255.0, 0.375);
+            $d50 = $this->converter->rgbToXyzD50($rgb);
+            $d65 = $this->converter->xyzD50ToXyzD65($d50);
+
+            expect($this->converter->rgbToXyzD65($rgb)->alpha)->toBe(0.375)
+                ->and($d50->whitePoint)->toBe(XyzWhitePoint::D50)
+                ->and($d50->alpha)->toBe(0.375)
+                ->and($d65->whitePoint)->toBe(XyzWhitePoint::D65)
+                ->and($d65->alpha)->toBe(0.375);
+
+            $restored = [
+                $this->converter->xyzToRgb($d50),
+                $this->converter->xyzToRgb($d65),
+                $this->converter->xyzD50ToRgb($d50),
+                $this->converter->xyzD65ToRgb($d65),
+            ];
+
+            foreach ($restored as $color) {
+                expect($color->r)->toBeCloseTo($rgb->r, 1e-8)
+                    ->and($color->g)->toBeCloseTo($rgb->g, 1e-8)
+                    ->and($color->b)->toBeCloseTo($rgb->b, 1e-8)
+                    ->and($color->a)->toBe(0.375);
+            }
+
+            expect($this->converter->xyzToRgb($d50, opacity: 0.0)->a)->toBe(0.0)
+                ->and($this->converter->xyzD65ToRgb($d65, opacity: 0.8)->a)->toBe(0.8);
+        });
+
+        it('serializes each white point and preserves alpha through CSS to hex', function (): void {
+            $rgb = new RgbColor(118.0 / 255.0, 84.0 / 255.0, 205.0 / 255.0, 0.375);
+            $d50 = $this->cssSerializer->toCss($this->converter->rgbToXyzD50($rgb));
+            $d65 = $this->cssSerializer->toCss($this->converter->rgbToXyzD65($rgb));
+
+            expect($d50)->toStartWith('color(xyz-d50 ')->toEndWith(' / 0.375)')
+                ->and($d65)->toStartWith('color(xyz-d65 ')->toEndWith(' / 0.375)')
+                ->and($this->serializer->serialize($d50, true))->toBe('#7654cd60')
+                ->and($this->serializer->serialize($d65, true))->toBe('#7654cd60');
+        });
+
+        it('keeps missing alpha through adaptation and uses zero for missing numeric coordinates', function (): void {
+            $input  = new XyzColor(null, 0.2, 0.5, alpha: null, whitePoint: XyzWhitePoint::D50);
+            $zeroed = new XyzColor(0.0, 0.2, 0.5, alpha: 0.0, whitePoint: XyzWhitePoint::D50);
+            $d65    = $this->converter->xyzD50ToXyzD65($input);
+            $d50    = $this->converter->xyzD65ToXyzD50($d65);
+
+            expect($input->alpha)->toBeNull()
+                ->and($input->getAlpha())->toBe(0.0)
+                ->and($d65->alpha)->toBeNull()
+                ->and($d50->alpha)->toBeNull()
+                ->and($d65->getChannels())->toBe($this->converter->xyzD50ToXyzD65($zeroed)->getChannels())
+                ->and($this->converter->xyzToRgb($d65)->a)->toBe(0.0)
+                ->and($this->cssSerializer->toCss($input))->toBe('color(xyz-d50 none 0.2 0.5 / none)')
+                ->and($this->cssSerializer->toCss($zeroed))->toBe('color(xyz-d50 0 0.2 0.5 / 0.00)')
+                ->and($this->cssSerializer->toCss($d65))->toEndWith(' / none)');
+        });
+
+        it('labels XYZ from ProPhoto RGB, Lab, and LCh as D50', function (): void {
+            expect($this->converter->linProphotoToXyzD50(1.0, 1.0, 1.0)->getSpace())->toBe('xyz-d50')
+                ->and($this->converter->prophotoToXyzD50(1.0, 1.0, 1.0)->getSpace())->toBe('xyz-d50')
+                ->and($this->converter->labToXyzD50(100.0, 0.0, 0.0)->getSpace())->toBe('xyz-d50')
+                ->and($this->converter->lchToXyzD50(100.0, 0.0, 0.0)->getSpace())->toBe('xyz-d50');
+        });
+
+        it('inherits XYZ alpha when converting to perceptual color objects', function (): void {
+            $rgb = new RgbColor(0.5, 0.5, 0.5, 0.25);
+            $d50 = $this->converter->rgbToXyzD50($rgb);
+            $d65 = $this->converter->rgbToXyzD65($rgb);
+            $lab = $this->converter->xyzD50ToLab($d50);
+            $lch = $this->converter->rgbToLch($rgb);
+
+            expect($lab->alpha)->toBe(0.25)
+                ->and($this->converter->labToRgb($lab)->a)->toBe(0.25)
+                ->and($this->converter->xyzD50ToLch($d50)->alpha)->toBe(0.25)
+                ->and($lch->alpha)->toBe(0.25)
+                ->and($this->converter->lchToRgb($lch)->a)->toBe(0.25)
+                ->and($this->converter->xyzD65ToOklab($d65)->alpha)->toBe(0.25)
+                ->and($this->converter->xyzD65ToOklch($d65)->a)->toBe(0.25)
+                ->and($this->converter->oklchToLch(new OklchColor(58.0, 0.14, 42.0, 0.7))->alpha)->toBe(0.7);
         });
     });
 

@@ -8,6 +8,7 @@ use Bugo\Iris\Converters\SpaceConverter;
 use Bugo\Iris\Exceptions\UnsupportedColorSpace;
 use Bugo\Iris\Spaces\RgbColor;
 use Bugo\Iris\Spaces\XyzColor;
+use Bugo\Iris\Spaces\XyzWhitePoint;
 
 use function in_array;
 
@@ -54,10 +55,9 @@ final readonly class SpaceRouter
         }
 
         $xyz = match (true) {
-            $sourceSpace === 'hsl',
-            $sourceSpace === 'hwb' => $converter->srgbToXyzD65(...$this->toSrgb($sourceSpace, $c1, $c2, $c3)),
-            $sourceUsesD50         => $this->toXyzD50($sourceSpace, $c1, $c2, $c3),
-            default                => $this->convertToXyzD65($sourceSpace, $c1, $c2, $c3),
+            $sourceSpace === 'hsl', $sourceSpace === 'hwb' => $converter->srgbToXyzD65(...$this->toSrgb($sourceSpace, $c1, $c2, $c3)),
+            $sourceUsesD50 => $this->toXyzD50($sourceSpace, $c1, $c2, $c3),
+            default        => $this->convertToXyzD65($sourceSpace, $c1, $c2, $c3),
         };
 
         if ($sourceUsesD50 !== $targetUsesD50) {
@@ -81,7 +81,10 @@ final readonly class SpaceRouter
             'prophoto-rgb'      => $this->colorSpaceConverter->prophotoChannelsToRgb($c1, $c2, $c3, $opacity),
             'rec2020'           => $this->colorSpaceConverter->rec2020ChannelsToRgb($c1, $c2, $c3, $opacity),
             'xyz', 'xyz-d65'    => $this->colorSpaceConverter->xyzD65ToRgb(new XyzColor($c1, $c2, $c3), $opacity),
-            'xyz-d50'           => $this->colorSpaceConverter->xyzD50ToRgb(new XyzColor($c1, $c2, $c3), $opacity),
+            'xyz-d50' => $this->colorSpaceConverter->xyzD50ToRgb(
+                new XyzColor($c1, $c2, $c3, whitePoint: XyzWhitePoint::D50),
+                $opacity,
+            ),
             'lab'               => $this->colorSpaceConverter->labChannelsToRgb($c1, $c2, $c3, $opacity),
             'lch'               => $this->colorSpaceConverter->lchChannelsToRgb($c1, $c2, $c3, $opacity),
             'oklab'             => $this->colorSpaceConverter->oklabChannelsToRgb($c1, $c2, $c3, $opacity),
@@ -101,7 +104,7 @@ final readonly class SpaceRouter
             'prophoto-rgb'      => $this->colorSpaceConverter->prophotoToXyzD65($c1, $c2, $c3),
             'rec2020'           => $this->colorSpaceConverter->rec2020ToXyzD65($c1, $c2, $c3),
             'xyz', 'xyz-d65'    => new XyzColor($c1, $c2, $c3),
-            'xyz-d50'           => $this->colorSpaceConverter->xyzD50ToXyzD65(new XyzColor($c1, $c2, $c3)),
+            'xyz-d50'           => $this->colorSpaceConverter->xyzD50ToXyzD65(new XyzColor($c1, $c2, $c3, whitePoint: XyzWhitePoint::D50)),
             'lab'               => $this->colorSpaceConverter->labToXyzD65($c1, $c2, $c3),
             'lch'               => $this->colorSpaceConverter->lchToXyzD65($c1, $c2, $c3),
             'oklab'             => $this->colorSpaceConverter->oklabToXyzD65($c1, $c2, $c3),
@@ -158,7 +161,7 @@ final readonly class SpaceRouter
     private function toXyzD50(string $space, float $c1, float $c2, float $c3): XyzColor
     {
         return match ($space) {
-            'xyz-d50'      => new XyzColor($c1, $c2, $c3),
+            'xyz-d50'      => new XyzColor($c1, $c2, $c3, whitePoint: XyzWhitePoint::D50),
             'lab'          => $this->colorSpaceConverter->labToXyzD50($c1, $c2, $c3),
             'lch'          => $this->colorSpaceConverter->lchToXyzD50($c1, $c2, $c3),
             'prophoto-rgb' => $this->colorSpaceConverter->prophotoToXyzD50($c1, $c2, $c3),
