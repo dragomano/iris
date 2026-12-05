@@ -58,6 +58,11 @@ describe('SpaceRouter', function (): void {
                 ->toThrow(UnsupportedColorSpace::class);
         });
 
+        it('requires the srgb name for normalized RGB channels', function (): void {
+            expect(fn() => $this->router->convertChannels('rgb', 'hsl', 51.0, 128.0, 255.0))
+                ->toThrow(UnsupportedColorSpace::class, 'Unsupported color space: "rgb".');
+        });
+
         it('keeps negative and greater-than-unit channels when converting between RGB gamuts', function (): void {
             $srgb   = $this->router->convertChannels('display-p3', 'srgb', 1.0, 0.0, 0.0);
             $linear = $this->router->convertChannels('display-p3', 'srgb-linear', 1.0, 0.0, 0.0);
@@ -122,10 +127,36 @@ describe('SpaceRouter', function (): void {
             }
         });
 
-        it('handles achromatic and singular HSL results', function (): void {
-            expect($this->router->convertChannels('srgb', 'hsl', 0.5, 0.5, 0.5))->toBe([0.0, 0.0, 50.0])
-                ->and($this->router->convertChannels('srgb', 'hsl', -0.2, 0.0, 0.2))->toBe([0.0, 0.0, 0.0])
-                ->and($this->router->convertChannels('srgb', 'hsl', 0.75, 1.0, 1.25))->toBe([0.0, 0.0, 100.0]);
+        it('matches Dart Sass for out-of-gamut RGB at singular HSL lightness', function (array $srgb, float $lightness, float $gray): void {
+            $hsl = $this->router->convertChannels('srgb', 'hsl', ...$srgb);
+
+            expect($hsl)->toBe([0.0, 0.0, $lightness])
+                ->and($this->router->convertChannels('hsl', 'srgb', ...$hsl))->toBe([$gray, $gray, $gray]);
+        })->with([
+            'zero lightness' => [[-0.25, 0.0, 0.25], 0.0, 0.0],
+            'full lightness' => [[0.75, 1.0, 1.25], 100.0, 1.0],
+        ]);
+
+        it('matches Dart Sass for extended HSL lightness away from the singularities', function (array $srgb, array $reference): void {
+            // Dart Sass 1.108.2, color.to-space(color(srgb ...), hsl).
+            $hsl    = $this->router->convertChannels('srgb', 'hsl', ...$srgb);
+            $result = $this->router->convertChannels('hsl', 'srgb', ...$hsl);
+
+            expect($hsl[0])->toBeCloseTo($reference[0], 1e-8)
+                ->and($hsl[1])->toBeCloseTo($reference[1], 1e-8)
+                ->and($hsl[2])->toBeCloseTo($reference[2], 1e-8)
+                ->and($result[0])->toBeCloseTo($srgb[0], 1e-8)
+                ->and($result[1])->toBeCloseTo($srgb[1], 1e-8)
+                ->and($result[2])->toBeCloseTo($srgb[2], 1e-8);
+        })->with([
+            'below zero'              => [[-0.3, -0.2, -0.1], [30.0, 50.0, -20.0]],
+            'above one hundred'       => [[1.1, 1.2, 1.3], [30.0, 50.0, 120.0]],
+            'just above zero'         => [[-0.25, 0.0, 0.25000762939453125], [210.00045775668707, 6553700.0, 0.0003814697265625]],
+            'just below one hundred' => [[0.75, 1.0, 1.24999237060546875], [209.9995422293431, 6553500.0, 99.99961853027344]],
+        ]);
+
+        it('uses zero hue and saturation for an achromatic HSL result', function (): void {
+            expect($this->router->convertChannels('srgb', 'hsl', 0.5, 0.5, 0.5))->toBe([0.0, 0.0, 50.0]);
         });
 
         it('routes HSL through XYZ to a wide gamut and back', function (): void {

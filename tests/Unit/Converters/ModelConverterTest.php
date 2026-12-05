@@ -83,6 +83,17 @@ describe('ModelConverter', function (): void {
             expect($hsl->a)->toBe(0.7);
         });
 
+        it('keeps the legacy hue and zero saturation for extended lightness', function (array $rgb, float $lightness): void {
+            $hsl = $this->converter->rgbToHslColor(new RgbColor(...$rgb));
+
+            expect($hsl->h)->toBeCloseTo(210.0, 1e-8)
+                ->and($hsl->s)->toBe(0.0)
+                ->and($hsl->l)->toBe($lightness);
+        })->with([
+            'below zero'        => [[-0.3, -0.2, -0.1], -20.0],
+            'above one hundred' => [[1.1, 1.2, 1.3], 120.0],
+        ]);
+
         it('handles out-of-gamut negative channel with L = 0 without division by zero', function (): void {
             $hsl = $this->converter->rgbToHslColor(new RgbColor(-0.2, 0.2, 0.1, 1.0));
 

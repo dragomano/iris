@@ -11,6 +11,8 @@ use Bugo\Iris\Serializers\LiteralSerializer;
 use Bugo\Iris\Serializers\Serializer;
 use Bugo\Iris\SpaceRouter;
 use Bugo\Iris\Spaces\HslColor;
+use Bugo\Iris\Spaces\OklabColor;
+use Bugo\Iris\Spaces\OklchColor;
 use Bugo\Iris\Spaces\RgbColor;
 use Bugo\Iris\Spaces\XyzColor;
 
@@ -58,6 +60,51 @@ describe('CSS Color 4 contract regressions', function (): void {
 
             expect($rgb)->toBeInstanceOf(RgbColor::class)
                 ->and($this->cssSerializer->toHex($rgb))->toBe('#ff6347');
+        });
+    });
+
+    describe('scales at numeric and typed conversion boundaries', function (): void {
+        it('uses 0.625 for numeric OK lightness and 62.5 for typed colors', function (): void {
+            $router = new SpaceRouter();
+
+            // For neutral OKLab, linear sRGB = L cubed. Encode with the sRGB transfer curve.
+            $gray = 0.5312764929972073;
+            $rgb  = new RgbColor($gray, $gray, $gray);
+
+            $conversions = [
+                $router->convertChannels('oklab', 'srgb', 0.625, 0.0, 0.0),
+                $router->convertChannels('oklch', 'srgb', 0.625, 0.0, 0.0),
+                $this->converter->oklabToRgb(new OklabColor(62.5, 0.0, 0.0))->getChannels(),
+                $this->converter->oklchToRgb(new OklchColor(62.5, 0.0, 0.0))->getChannels(),
+            ];
+
+            foreach ($conversions as [$red, $green, $blue]) {
+                expect($red)->toBeCloseTo($gray, 1e-10)
+                    ->and($green)->toBeCloseTo($gray, 1e-10)
+                    ->and($blue)->toBeCloseTo($gray, 1e-10);
+            }
+
+            expect($router->convertChannels('srgb', 'oklab', $gray, $gray, $gray)[0])->toBeCloseTo(0.625, 1e-10)
+                ->and($router->convertChannels('srgb', 'oklch', $gray, $gray, $gray)[0])->toBeCloseTo(0.625, 1e-10)
+                ->and($this->converter->rgbToOklab($rgb)->l)->toBeCloseTo(62.5, 1e-8)
+                ->and($this->converter->rgbToOklch($rgb)->l)->toBeCloseTo(62.5, 1e-8);
+        });
+
+        it('uses percentages for HSL and HWB routes and fractions for the low-level converter', function (): void {
+            $router = new SpaceRouter();
+
+            $conversions = [
+                [$router->convertChannels('hsl', 'srgb', 240.0, 60.0, 25.0), 0.4],
+                [$this->converter->hslToRgb(240.0, 0.6, 0.25), 0.4],
+                [$router->convertChannels('hwb', 'srgb', 240.0, 10.0, 20.0), 0.8],
+                [$this->converter->hwbToRgb(240.0, 0.1, 0.2), 0.8],
+            ];
+
+            foreach ($conversions as [[$red, $green, $blue], $blueReference]) {
+                expect($red)->toBeCloseTo(0.1, 1e-10)
+                    ->and($green)->toBeCloseTo(0.1, 1e-10)
+                    ->and($blue)->toBeCloseTo($blueReference, 1e-10);
+            }
         });
     });
 
@@ -155,6 +202,7 @@ describe('CSS Color 4 contract regressions', function (): void {
             expect($color->h)->toBeFloat();
 
             $distanceFromRed = abs(fmod($color->hValue() + 180.0, 360.0) - 180.0);
+
             expect($distanceFromRed)->toBeCloseTo(0.0, 1e-7);
         });
 
@@ -190,9 +238,9 @@ describe('CSS Color 4 contract regressions', function (): void {
 
             /** @var RgbColor $source */
             $roundTrips = [
-                'oklch' => $this->converter->oklchToRgb($this->converter->rgbToOklch($source)),
-                'oklab' => $this->converter->oklabToRgb($this->converter->rgbToOklab($source)),
-                'lab'   => $this->converter->labToRgb($this->converter->rgbToLab($source)),
+                'oklch'  => $this->converter->oklchToRgb($this->converter->rgbToOklch($source)),
+                'oklab'  => $this->converter->oklabToRgb($this->converter->rgbToOklab($source)),
+                'lab'    => $this->converter->labToRgb($this->converter->rgbToLab($source)),
                 'xyzD65' => $this->converter->xyzD65ToRgb($this->converter->rgbToXyzD65($source), 1.0),
                 'xyzD50' => $this->converter->xyzD50ToRgb($this->converter->rgbToXyzD50($source), 1.0),
             ];

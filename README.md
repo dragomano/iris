@@ -27,32 +27,40 @@ Iris supports the legacy CSS spaces and the modern color spaces used by `lab()`,
 | `LabColor`   | `lab`     | l (0-100), a, b, alpha (0-1)             |
 | `LchColor`   | `lch`     | l (0-100), c, h (0-360), alpha (0-1)     |
 | `OklabColor` | `oklab`   | l (0-100), a, b, alpha (0-1)             |
-| `OklchColor` | `oklch`   | l (0-100), c (0-0.4), h (0-360), a (0-1) |
+| `OklchColor` | `oklch`   | l (0-100), c, h (0-360), a (0-1)         |
 | `XyzColor`   | `xyz-*`   | x, y, z                                  |
 
 `XyzColor` is reused for both `xyz-d65` and `xyz-d50`; the white point depends on the method or route you call.
 
 ## Channel scales and conventions
 
-`RgbColor` channels are always normalized to `0-1`, on every API surface. The same object can be passed
-to `SpaceConverter`, `CssSerializer`, `LiteralSerializer`, `ColorMixResolver`, and the manipulators
-without rescaling, and `rgbToX()` / `xToRgb()` pairs are exact inverses of each other.
+`RgbColor` stores normalized sRGB. Each channel uses the scale where `1.0` corresponds to `255`,
+so a Sass legacy `rgb` channel of `128` becomes `128.0 / 255.0` when constructing a `RgbColor`.
+Alpha uses its own 0–1 scale. Negative RGB channels and channels above 1 are valid in extended-gamut
+calculations. `LiteralParser` normalizes hex and named colors at input, and `LiteralSerializer`
+quantizes the normalized channels when producing a hex literal.
 
-Bytes appear only at the input and output boundary:
+Use the following scales on both sides of `SpaceRouter::convertChannels()`.
 
-- `LiteralParser` accepts byte-based hex literals and named colors, and returns normalized `RgbColor`.
-- `LiteralSerializer` and `HexEncoder` convert normalized channels back to hex bytes.
-- `NamedColors::NAMED_RGB` stores byte-like channel values, since it mirrors the CSS named color table.
+| Space name | Channel order and scale |
+| --- | --- |
+| `srgb`, `srgb-linear`, `display-p3`, `display-p3-linear`, `a98-rgb`, `prophoto-rgb`, `rec2020` | R, G, B on the 0–1 reference scale |
+| `xyz-d50`, `xyz-d65`, `xyz` | X, Y, Z relative to a white point with Y = 1. `xyz` is a synonym for `xyz-d65`. |
+| `lab`, `lch` | Lightness on the 0–100 scale, then native a/b or chroma and hue in degrees |
+| `oklab`, `oklch` | Lightness on the 0–1 scale, then native a/b or chroma and hue in degrees |
+| `hsl`, `hwb` | Hue in degrees, then two percentages on the 0–100 scale |
 
-Other spaces keep the scale their CSS function uses: `HslColor` and `HwbColor` use percentage-like
-`0-100` channels, `LabColor`, `LchColor`, `OklabColor` and `OklchColor` store lightness on `0-100`,
-and chroma or a/b axes stay on their native numeric ranges.
+Typed `OklabColor` and `OklchColor` use 0–100 lightness. Pass `0.625` to the numeric router or
+`62.5` to either typed constructor for the same lightness. For CSS percentages, 100% corresponds
+to 125 on the Lab a/b axes, 150 for LCh chroma, and 0.4 on the OKLab a/b axes or for OKLCh chroma.
+The low-level `SpaceConverter::hslToRgb()` and `hwbToRgb()` accept percentages as fractions,
+so pass `0.5` for 50%.
 
-`SpaceRouter` routes by string space name on top of the channel API. It is best suited for CSS
-`color(<space> ...)` flows, where spaces such as `srgb`, `display-p3`, `rec2020`, and `xyz-*` are passed
-around as normalized channel triples. `lab`, `lch`, `oklab`, and `oklch` are also accepted for symmetry,
-but the typed `SpaceConverter` methods are usually clearer when you already know the target space at
-compile time.
+For extended HSL, use `SpaceRouter::convertChannels('srgb', 'hsl', ...)` or
+`SpaceConverter::srgbToHsl()`. They follow the tested Dart Sass behavior, including the 180° hue
+rotation for negative intermediate saturation. At exactly 0% or 100% lightness the numeric HSL
+result has zero hue and saturation. `ModelConverter::rgbToHslColor()` uses its legacy policy,
+retaining the calculated hue with zero saturation outside the 0–100 lightness range.
 
 ## Migrating from 0.3
 
@@ -153,12 +161,8 @@ $xyz = $router->convertToXyzD65('rec2020', 0.4, 0.3, 0.2);
 echo $xyz->y;
 ```
 
-`convertChannels()` accepts these names for either endpoint: `srgb`, `srgb-linear`, `display-p3`,
-`display-p3-linear`, `a98-rgb`, `prophoto-rgb`, `rec2020`, `xyz-d50`, `xyz-d65` (alias `xyz`),
-`lab`, `lch`, `oklab`, `oklch`, `hsl`, and `hwb`. Use the 0–1 reference scale for RGB channels and
-OKLab/OKLCh lightness, the 0–100 scale for Lab/LCh lightness and HSL/HWB percentages, and degrees for hue.
-The method returns three numeric channels, preserves extended-range RGB, and returns identical-space
-inputs verbatim.
+`convertChannels()` returns three numeric channels using the [scales above](#channel-scales-and-conventions).
+It preserves extended-range RGB and returns identical-space inputs verbatim.
 
 ### Color manipulations
 
