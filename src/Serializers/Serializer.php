@@ -8,6 +8,7 @@ use Bugo\Iris\Converters\ModelConverter;
 use Bugo\Iris\Converters\SpaceConverter;
 use Bugo\Iris\Encoders\HexEncoder;
 use Bugo\Iris\Encoders\HexNormalizer;
+use Bugo\Iris\Exceptions\UnsupportedColorSpace;
 use Bugo\Iris\LiteralParser;
 use Bugo\Iris\NamedColors;
 use Bugo\Iris\Operations\ColorMixResolver;
@@ -22,10 +23,12 @@ use function abs;
 use function ctype_space;
 use function explode;
 use function is_numeric;
+use function ltrim;
 use function round;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -65,17 +68,17 @@ final readonly class Serializer
             return $value;
         }
 
-        $rgb = $this->convertSupportedFunctionalColorToRgb($trimmed);
+        try {
+            $rgb = $this->convertSupportedFunctionalColorToRgb($trimmed);
+        } catch (UnsupportedColorSpace) {
+            return $value;
+        }
 
-        // null only for unrecognized functions (default => null in match) → preserve original
-        return $rgb !== null ? $this->encodeHex($rgb) : $value;
+        return $rgb instanceof RgbColor ? $this->encodeHex($rgb) : $value;
     }
 
-    private function convertSupportedFunctionalColorToRgb(string $value): ?RgbColor
+    private function convertSupportedFunctionalColorToRgb(string $value): RgbColor|ColorParsingStatus|null
     {
-        $black = new RgbColor(0, 0, 0, 1.0);
-
-        /** @var array<string, Closure(string): ?RgbColor> $parsers */
         $parsers = [
             'rgb('       => fn(string $content): ?RgbColor => $this->parseRgbFunction($content, false),
             'rgba('      => fn(string $content): ?RgbColor => $this->parseRgbFunction($content, true),
@@ -96,11 +99,22 @@ final readonly class Serializer
             }
 
             $content = substr($value, strlen($prefix), -1);
+            if ($prefix !== 'color-mix(' && $this->hasDeferredComponents($content)) {
+                return ColorParsingStatus::Deferred;
+            }
 
-            return $parser($content) ?? $black;
+            return $parser($content) ?? new RgbColor(0.0, 0.0, 0.0);
         }
 
         return null;
+    }
+
+    private function hasDeferredComponents(string $content): bool
+    {
+        $content    = ltrim($content);
+        $firstToken = substr($content, 0, strcspn($content, " \t\r\n\f"));
+
+        return str_contains($content, '(') || strtolower($firstToken) === 'from';
     }
 
     private function parseRgbFunction(string $inner, bool $expectsAlpha): ?RgbColor
@@ -138,7 +152,7 @@ final readonly class Serializer
                 return null;
             }
 
-            $alpha = $this->parseAlpha($alphaToken);
+            $alpha = $this->parseNumberOrPercentage($alphaToken);
 
             if ($alpha === null) {
                 return null;
@@ -244,17 +258,13 @@ final readonly class Serializer
         }
 
         $space = strtolower($parts[0]);
-        $c1    = $this->parseNumeric($parts[1]) ?? 0.0;
-        $c2    = $this->parseNumeric($parts[2]) ?? 0.0;
-        $c3    = $this->parseNumeric($parts[3]) ?? 0.0;
+        $c1    = $this->parseNumberOrPercentage($parts[1]);
+        $c2    = $this->parseNumberOrPercentage($parts[2]);
+        $c3    = $this->parseNumberOrPercentage($parts[3]);
+        $alpha = $alphaToken === null ? 1.0 : $this->parseNumberOrPercentage($alphaToken);
 
-        if ($alphaToken !== null) {
-            $alpha = $this->parseAlpha($alphaToken);
-            if ($alpha === null) {
-                return null;
-            }
-        } else {
-            $alpha = 1.0;
+        if ($c1 === null || $c2 === null || $c3 === null || $alpha === null) {
+            return null;
         }
 
         $rgb = $this->colorSpaceRouter->convertToRgba($space, $c1, $c2, $c3, $alpha);
@@ -267,7 +277,7 @@ final readonly class Serializer
         );
     }
 
-    private function parseColorMixFunction(string $inner): ?RgbColor
+    private function parseColorMixFunction(string $inner): RgbColor|ColorParsingStatus|null
     {
         $inner = trim($inner);
 
@@ -284,8 +294,8 @@ final readonly class Serializer
         $space      = strtolower(trim($spacePart));
         $colorsPart = trim(substr($inner, $spaceEnd + 1));
 
-        $lastComma = strrpos($colorsPart, ',');
-        if ($lastComma === false) {
+        $lastComma = $this->findLastTopLevelCharacter($colorsPart, ',');
+        if ($lastComma === null) {
             return null;
         }
 
@@ -294,6 +304,10 @@ final readonly class Serializer
 
         [$color1, $pct1] = $this->parseColorWithPercentage($color1Str);
         [$color2, $pct2] = $this->parseColorWithPercentage($color2Str);
+
+        if ($color1 === ColorParsingStatus::Deferred || $color2 === ColorParsingStatus::Deferred) {
+            return ColorParsingStatus::Deferred;
+        }
 
         if ($color1 === null || $color2 === null) {
             return null;
@@ -366,7 +380,7 @@ final readonly class Serializer
             return [$value1, $value2, $value3, 1.0];
         }
 
-        $alpha = $this->parseAlpha($parts[3]);
+        $alpha = $this->parseNumberOrPercentage($parts[3]);
 
         if ($alpha === null) {
             return null;
@@ -424,7 +438,7 @@ final readonly class Serializer
                 return null;
             }
 
-            $alpha = $this->parseAlpha($alphaToken);
+            $alpha = $this->parseNumberOrPercentage($alphaToken);
 
             if ($alpha === null) {
                 return null;
@@ -513,12 +527,12 @@ final readonly class Serializer
     }
 
     /**
-     * @return array{0: RgbColor|null, 1: float|null}
+     * @return array{0: RgbColor|ColorParsingStatus|null, 1: float|null}
      */
     private function parseColorWithPercentage(string $colorStr): array
     {
         $colorStr   = trim($colorStr);
-        $percentPos = $this->findWeightPercentPosition($colorStr);
+        $percentPos = $this->findLastTopLevelCharacter($colorStr, '%');
         $percentage = null;
 
         if ($percentPos !== null) {
@@ -539,10 +553,7 @@ final readonly class Serializer
         return [$color, $percentage];
     }
 
-    /**
-     * Locates the mix weight percentage, ignoring percentages nested inside a color function.
-     */
-    private function findWeightPercentPosition(string $value): ?int
+    private function findLastTopLevelCharacter(string $value, string $delimiter): ?int
     {
         $depth    = 0;
         $position = null;
@@ -563,7 +574,7 @@ final readonly class Serializer
                 continue;
             }
 
-            if ($char === '%' && $depth === 0) {
+            if ($char === $delimiter && $depth === 0) {
                 $position = $i;
             }
         }
@@ -571,15 +582,24 @@ final readonly class Serializer
         return $position;
     }
 
-    private function parseColorString(string $colorStr): ?RgbColor
+    private function parseColorString(string $colorStr): RgbColor|ColorParsingStatus|null
     {
         $colorStr = trim($colorStr);
+
+        if (strtolower($colorStr) === 'currentcolor') {
+            return ColorParsingStatus::Deferred;
+        }
 
         if (str_starts_with($colorStr, '#') || NamedColors::isNamedColor(strtolower($colorStr))) {
             return $this->literalParser->toRgb($colorStr);
         }
 
-        return $this->convertSupportedFunctionalColorToRgb($colorStr);
+        $color = $this->convertSupportedFunctionalColorToRgb($colorStr);
+        if ($color === null && str_contains($colorStr, '(') && str_ends_with($colorStr, ')')) {
+            return ColorParsingStatus::Deferred;
+        }
+
+        return $color;
     }
 
     private function calculateMixWeight(?float $pct1, ?float $pct2): float
@@ -752,7 +772,7 @@ final readonly class Serializer
         $secondPercent = $this->parsePercent($parts[2]);
 
         if ($alphaToken !== null) {
-            $alpha = $this->parseAlpha($alphaToken);
+            $alpha = $this->parseNumberOrPercentage($alphaToken);
             if ($alpha === null) {
                 return null;
             }
@@ -944,7 +964,7 @@ final readonly class Serializer
         return $number / 100.0;
     }
 
-    private function parseAlpha(string $token): ?float
+    private function parseNumberOrPercentage(string $token): ?float
     {
         if ($token === '') {
             return null;

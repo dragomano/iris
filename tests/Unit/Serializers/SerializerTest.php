@@ -326,6 +326,23 @@ describe('Serializer', function (): void {
             expect($this->serializer->serialize('color(srgb 1 0 0 / 0.5)', true))->toBe('#ff000080');
         });
 
+        it('converts percentage and number channels on the same scale', function (): void {
+            expect($this->serializer->serialize('color(srgb 100% 0% 0%)', true))->toBe('#f00')
+                ->and($this->serializer->serialize('color(srgb 1 50% none / 50%)', true))->toBe('#ff800080');
+        });
+
+        it('converts percentage XYZ on both white points to the CSS Color 4 reference color', function (string $css): void {
+            expect($this->serializer->serialize($css, true))->toBe('#7654cd');
+        })->with([
+            'color(xyz-d50 20.04941% 14.0872% 44.70838%)',
+            'color(xyz-d65 21.6595% 14.59994% 59.4365%)',
+        ]);
+
+        it('distinguishes invalid channels from missing channels', function (): void {
+            expect($this->serializer->serialize('color(srgb invalid 1 0)', true))->toBe('#000')
+                ->and($this->serializer->serialize('color(srgb none 1 0)', true))->toBe('#0f0');
+        });
+
         it('handles color(srgb-linear)', function (): void {
             expect($this->serializer->serialize('color(srgb-linear 1 0 0)', true))->toBe('#f00');
         });
@@ -349,9 +366,34 @@ describe('Serializer', function (): void {
         });
     });
 
+    describe('serialize() - colors requiring CSS evaluation', function (): void {
+        it('preserves the original CSS when conversion needs context', function (string $css): void {
+            expect($this->serializer->serialize($css, true))->toBe($css);
+        })->with([
+            '  rgb(var(--r) 0 0)  ',
+            'rgba(255, 0, 0, var(--a, 0.5))',
+            'hsl(0 100% 50% / env(custom-alpha))',
+            'hwb(attr(data-hue type(<number>)) 0% 0%)',
+            'color(srgb 1 calc(25% + 25%) 0)',
+            'rgb(from red r g b)',
+            "color(FROM\tred srgb r g b)",
+            'color(--profile 1 0 0)',
+            'color(future-rgb 1 0 0 / 50%)',
+            'color-mix(in srgb, currentColor, blue)',
+            'color-mix(in srgb, red, var(--b, blue))',
+            'color-mix(in srgb, red, rgb(from blue r g b))',
+            'color-mix(in srgb, color(--profile 0 0 1), red)',
+            'color-mix(in srgb, red, light-dark(blue, black))',
+        ]);
+    });
+
     describe('serialize() - color-mix() function', function (): void {
         it('handles color-mix in srgb', function (): void {
             expect($this->serializer->serialize('color-mix(in srgb, red, blue)', true))->toBe('#800080');
+        });
+
+        it('distinguishes argument separators from commas in a color operand', function (): void {
+            expect($this->serializer->serialize('color-mix(in srgb, red, rgb(0, 0, 255))', true))->toBe('#800080');
         });
 
         it('handles color-mix in oklch', function (): void {
@@ -1198,12 +1240,10 @@ describe('Serializer', function (): void {
             expect($this->serializer->serialize('rgb(invalid 0 0)', true))->toBe('#000');
         });
 
-        // parseAlpha: empty alpha token (slash with nothing after) → null → black
         it('rgb with empty alpha after slash returns black when hex output enabled', function (): void {
             expect($this->serializer->serialize('rgb(255 0 0 /)', true))->toBe('#000');
         });
 
-        // parseAlpha: invalid percent value → null → black
         it('rgb with invalid percent alpha returns black when hex output enabled', function (): void {
             expect($this->serializer->serialize('rgb(255 0 0 / invalid%)', true))->toBe('#000');
         });
