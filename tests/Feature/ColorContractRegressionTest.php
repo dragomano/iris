@@ -5,10 +5,14 @@ declare(strict_types=1);
 use Bugo\Iris\Converters\SpaceConverter;
 use Bugo\Iris\Encoders\HexNormalizer;
 use Bugo\Iris\LiteralParser;
+use Bugo\Iris\Operations\ColorMixResolver;
 use Bugo\Iris\Serializers\CssSerializer;
 use Bugo\Iris\Serializers\LiteralSerializer;
 use Bugo\Iris\Serializers\Serializer;
+use Bugo\Iris\SpaceRouter;
+use Bugo\Iris\Spaces\HslColor;
 use Bugo\Iris\Spaces\RgbColor;
+use Bugo\Iris\Spaces\XyzColor;
 
 /**
  * Guards the contracts that used to be broken by the byte/normalized channel split:
@@ -55,6 +59,127 @@ describe('CSS Color 4 contract regressions', function (): void {
             expect($rgb)->toBeInstanceOf(RgbColor::class)
                 ->and($this->cssSerializer->toHex($rgb))->toBe('#ff6347');
         });
+    });
+
+    describe('reference values for color conversion', function (): void {
+        it('matches the published XYZ coordinates of #7654cd under D50 and D65', function (): void {
+            // CSS Color 4, XYZ spaces: https://www.w3.org/TR/css-color-4/#predefined-xyz
+            $rgb = new RgbColor(118.0 / 255.0, 84.0 / 255.0, 205.0 / 255.0);
+            $d50 = new XyzColor(0.2004941, 0.140872, 0.4470838);
+            $d65 = new XyzColor(0.216595, 0.1459994, 0.594365);
+
+            $conversions = [
+                [$this->converter->rgbToXyzD50($rgb), $d50],
+                [$this->converter->rgbToXyzD65($rgb), $d65],
+                [$this->converter->xyzD65ToXyzD50($d65), $d50],
+                [$this->converter->xyzD50ToXyzD65($d50), $d65],
+            ];
+
+            foreach ($conversions as [$actual, $reference]) {
+                expect($actual->x)->toBeCloseTo($reference->x, 1e-7)
+                    ->and($actual->y)->toBeCloseTo($reference->y, 1e-7)
+                    ->and($actual->z)->toBeCloseTo($reference->z, 1e-7);
+            }
+        });
+
+        it('keeps the extended sRGB channels of Display P3 red until hex encoding', function (): void {
+            // Dart Sass 1.108.2: color.to-space(color(display-p3 1 0 0), srgb).
+            $rgb = (new SpaceRouter())->convertToRgba('display-p3', 1.0, 0.0, 0.0, 1.0);
+
+            expect($rgb->r)->toBeCloseTo(1.0930663624, 1e-9)
+                ->and($rgb->g)->toBeCloseTo(-0.2267419736, 1e-9)
+                ->and($rgb->b)->toBeCloseTo(-0.1501345809, 1e-9)
+                ->and($this->serializer->serialize('color(display-p3 1 0 0)', true))->toBe('#f00');
+        });
+    });
+
+    describe('RGB transfer curve boundaries', function (): void {
+        // Expected values are calculated from https://www.w3.org/TR/css-color-4/#color-conversion-code.
+        it('decodes sRGB and Display P3 at the linear to power curve boundary', function (float $encoded, float $linear): void {
+            expect($this->converter->linSrgb($encoded))->toBeCloseTo($linear, 1e-12)
+                ->and($this->converter->linP3($encoded))->toBeCloseTo($linear, 1e-12);
+        })->with([
+            'below'                   => [0.04044, 0.003130030959752322],
+            'at'                      => [0.04045, 0.003130804953560371],
+            'above, negative channel' => [-0.04046, -0.003131594552688991],
+        ]);
+
+        it('encodes sRGB and Display P3 at the linear to power curve boundary', function (float $linear, float $encoded): void {
+            expect($this->converter->gamSrgb($linear))->toBeCloseTo($encoded, 1e-12)
+                ->and($this->converter->gamP3($linear))->toBeCloseTo($encoded, 1e-12);
+        })->with([
+            'below'                   => [0.0031307, 0.040448644],
+            'at'                      => [0.0031308, 0.040449936],
+            'above, negative channel' => [-0.0031309, -0.04045117777859802],
+        ]);
+
+        it('decodes ProPhoto RGB around its linear to power curve boundary', function (float $encoded, float $linear): void {
+            expect($this->converter->linProphoto($encoded))->toBeCloseTo($linear, 1e-12);
+        })->with([
+            'below'                   => [0.03124, 0.0019525],
+            'at'                      => [0.03125, 0.001953125],
+            'above, negative channel' => [-0.03126, -0.001954250143996928],
+        ]);
+
+        it('encodes ProPhoto RGB around its linear to power curve boundary', function (float $linear, float $encoded): void {
+            expect($this->converter->gamProphoto($linear))->toBeCloseTo($encoded, 1e-12);
+        })->with([
+            'below'                   => [0.001953, 0.031248],
+            'at'                      => [0.001953125, 0.03125],
+            'above, negative channel' => [-0.001954, -0.03125777700362376],
+        ]);
+    });
+
+    describe('achromatic colors and missing components', function (): void {
+        it('converts mid-gray to OKLCH with a missing hue', function (): void {
+            // Dart Sass 1.108.2: color.to-space(#808080, oklch).
+            $channel = 128.0 / 255.0;
+            $gray    = $this->converter->rgbToOklch(new RgbColor($channel, $channel, $channel));
+
+            expect($gray->l)->toBeCloseTo(59.9870805622, 1e-7)
+                ->and($gray->c)->toBeCloseTo(0.0, 1e-7)
+                ->and($gray->h)->toBeNull()
+                ->and($this->cssSerializer->toCss($gray))->toEndWith(' none)');
+        });
+
+        it('inherits the hue from blue when mixing it with gray in HSL', function (): void {
+            // Sass color values: https://sass-lang.com/documentation/values/colors/#missing-channels
+            $color = (new ColorMixResolver())->mixHsl(new HslColor(null, 0.0, 50.0), new HslColor(240.0, 100.0, 50.0), 0.5);
+
+            expect($this->cssSerializer->toCss($color))->toBe('hsl(240 50% 50%)');
+        });
+
+        it('takes the shorter hue arc across 360 degrees', function (): void {
+            $color = (new ColorMixResolver())->mixHsl(new HslColor(350.0, 100.0, 50.0), new HslColor(10.0, 100.0, 50.0), 0.5);
+
+            expect($color->h)->toBeFloat();
+
+            $distanceFromRed = abs(fmod($color->hValue() + 180.0, 360.0) - 180.0);
+            expect($distanceFromRed)->toBeCloseTo(0.0, 1e-7);
+        });
+
+        it('keeps missing green and alpha in CSS and encodes both as zero in hex', function (): void {
+            // Missing components outside interpolation: https://www.w3.org/TR/css-color-4/#missing
+            $css = 'color(srgb 1 none 0.5 / none)';
+
+            expect($this->serializer->serialize($css, false))->toBe($css)
+                ->and($this->serializer->serialize($css, true))->toBe('#ff008000');
+        });
+    });
+
+    describe('hex rounding at half a byte', function (): void {
+        it('quantizes color channels and alpha at the midpoint and on either side', function (float $alpha, string $hex): void {
+            // 127.5 rounds to byte 128 (0x80). Alpha 50% is also exactly 127.5 bytes.
+            $rgb = new RgbColor(127.499 / 255.0, 127.5 / 255.0, 127.501 / 255.0, $alpha / 100.0);
+
+            expect($this->serializer->serialize("rgb(127.499 127.5 127.501 / {$alpha}%)", true))->toBe($hex)
+                ->and($this->cssSerializer->toHex($rgb))->toBe($hex)
+                ->and($this->literalSerializer->serialize($rgb))->toBe($hex);
+        })->with([
+            'below' => [49.999, '#7f80807f'],
+            'at'    => [50.0, '#7f808080'],
+            'above' => [50.001, '#7f808080'],
+        ]);
     });
 
     describe('rgbToX and XToRgb are inverse functions', function (): void {
