@@ -322,6 +322,40 @@ final readonly class SpaceConverter
         ];
     }
 
+    /**
+     * @return array{float, float, float} Hue in degrees, saturation and lightness in percent.
+     */
+    public function srgbToHsl(float $r, float $g, float $b): array
+    {
+        $channels    = $this->normalizedRgbChannels($r, $g, $b);
+        $lightness   = ($channels->max + $channels->min) / 2.0;
+        $denominator = min($lightness, 1.0 - $lightness);
+
+        if ($channels->delta === 0.0 || $denominator === 0.0) {
+            return [0.0, 0.0, $lightness * 100.0];
+        }
+
+        $saturation = ($channels->max - $lightness) / $denominator;
+        $hue        = $this->hueFromNormalizedRgb($channels);
+
+        // Negative saturation from extended sRGB reverses the hue.
+        if ($saturation < 0.0) {
+            $hue = $this->normalizeHue($hue + 180.0);
+        }
+
+        return [$hue, abs($saturation) * 100.0, $lightness * 100.0];
+    }
+
+    /**
+     * @return array{float, float, float} Hue in degrees, whiteness and blackness in percent.
+     */
+    public function srgbToHwb(float $r, float $g, float $b): array
+    {
+        $channels = $this->normalizedRgbChannels($r, $g, $b);
+
+        return [$this->hueFromNormalizedRgb($channels), $channels->min * 100.0, (1.0 - $channels->max) * 100.0];
+    }
+
     public function linSrgbToXyzD65(float $r, float $g, float $b): XyzColor
     {
         [$x, $y, $z] = $this->multiply(self::M_LIN_SRGB_TO_XYZ, [$r, $g, $b]);
@@ -1355,6 +1389,14 @@ final readonly class SpaceConverter
         }
 
         return $p;
+    }
+
+    private function normalizedRgbChannels(float $r, float $g, float $b): NormalizedRgbChannels
+    {
+        $max = max($r, $g, $b);
+        $min = min($r, $g, $b);
+
+        return new NormalizedRgbChannels($r, $g, $b, 1.0, $max, $min, $max - $min);
     }
 
     /**

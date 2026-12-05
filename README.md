@@ -84,7 +84,7 @@ Other breaking changes:
 ## When to use what
 
 - `SpaceConverter`: typed color math and direct conversions between concrete spaces.
-- `SpaceRouter`: dispatch from a string space name to `RGBA` or `XYZ D65`.
+- `SpaceRouter`: convert numeric channels between named spaces or return a typed `RgbColor` or `XyzColor`.
 - `Serializer`: normalize CSS color strings and optionally convert supported functions to hex.
 - `CssSerializer`: serialize typed color objects back to CSS functions.
 - `LiteralConverter` and `LiteralSerializer`: convert hex and named colors to or from `RgbColor`.
@@ -139,6 +139,9 @@ use Bugo\Iris\Exceptions\UnsupportedColorSpace;
 
 $router = new SpaceRouter();
 
+[$r, $g, $b] = $router->convertChannels('display-p3', 'srgb', 1.0, 0.0, 0.0);
+// Approximately [1.0931, -0.2267, -0.1501].
+
 try {
     $rgba = $router->convertToRgba('display-p3', 1.0, 0.5, 0.0, 1.0);
     echo $rgba->r; // normalized 0-1
@@ -149,6 +152,13 @@ try {
 $xyz = $router->convertToXyzD65('rec2020', 0.4, 0.3, 0.2);
 echo $xyz->y;
 ```
+
+`convertChannels()` accepts these names for either endpoint: `srgb`, `srgb-linear`, `display-p3`,
+`display-p3-linear`, `a98-rgb`, `prophoto-rgb`, `rec2020`, `xyz-d50`, `xyz-d65` (alias `xyz`),
+`lab`, `lch`, `oklab`, `oklch`, `hsl`, and `hwb`. Use the 0–1 reference scale for RGB channels and
+OKLab/OKLCh lightness, the 0–100 scale for Lab/LCh lightness and HSL/HWB percentages, and degrees for hue.
+The method returns three numeric channels, preserves extended-range RGB, and returns identical-space
+inputs verbatim.
 
 ### Color manipulations
 

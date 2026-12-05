@@ -84,7 +84,7 @@ $color = (new LiteralParser())->toRgb('#ff8000');
 ## Когда использовать что
 
 - `SpaceConverter`: типизированная математика и прямые конвертации между конкретными пространствами.
-- `SpaceRouter`: диспетчеризация по строковому имени пространства в `RGBA` или `XYZ D65`.
+- `SpaceRouter`: числовое преобразование между именованными пространствами и получение объектов `RgbColor` и `XyzColor`.
 - `Serializer`: нормализация CSS-строк с цветами и опциональная конвертация поддержанных функций в hex.
 - `CssSerializer`: сериализация типизированных объектов цвета обратно в CSS-функции.
 - `LiteralConverter` и `LiteralSerializer`: перевод hex и именованных цветов в `RgbColor` и обратно.
@@ -139,6 +139,9 @@ use Bugo\Iris\SpaceRouter;
 
 $router = new SpaceRouter();
 
+[$r, $g, $b] = $router->convertChannels('display-p3', 'srgb', 1.0, 0.0, 0.0);
+// Приблизительно [1.0931, -0.2267, -0.1501].
+
 try {
     $rgba = $router->convertToRgba('display-p3', 1.0, 0.5, 0.0, 1.0);
     echo $rgba->r; // нормализованное значение 0-1
@@ -149,6 +152,13 @@ try {
 $xyz = $router->convertToXyzD65('rec2020', 0.4, 0.3, 0.2);
 echo $xyz->y;
 ```
+
+В `convertChannels()` для источника и назначения доступны `srgb`, `srgb-linear`, `display-p3`,
+`display-p3-linear`, `a98-rgb`, `prophoto-rgb`, `rec2020`, `xyz-d50`, `xyz-d65` (синоним `xyz`),
+`lab`, `lch`, `oklab`, `oklch`, `hsl` и `hwb`. Каналы RGB и светлота OKLab/OKLCh используют
+шкалу 0–1, светлота Lab/LCh и процентные каналы HSL/HWB — шкалу 0–100, оттенок задан в градусах.
+Метод возвращает три числовых канала, сохраняет расширенный диапазон RGB и передаёт исходные
+значения при преобразовании пространства в себя.
 
 ### Манипуляции с цветом
 
