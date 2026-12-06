@@ -7,12 +7,12 @@ declare(strict_types=1);
  *
  * Compares color conversion results between:
  * - bugo/iris (our package)
- * - colorjs.io (npm install colorjs.io)
- * - colour-science (pip install --user colour-science)
- * - Dart Sass (npm install sass-embedded, or npm install sass as a fallback)
+ * - colorjs.io and Dart Sass (npm install --no-save colorjs.io@0.7.1 sass-embedded@1.108.2)
+ * - colour-science (python -m pip install colour-science==0.4.7 numpy==2.4.6 in a supported Python)
  *
  * Usage:
- *   php comparisons.php [--only-mismatches] [--format=table|json|markdown]
+ *   php comparisons.php [--only-mismatches] [--format=table|json|markdown] [--python-command=COMMAND]
+ *   Set IRIS_PYTHON to use a specific Python command, or install colour-science in .venv.
  */
 
 require_once __DIR__ . '/vendor/autoload.php';
@@ -27,48 +27,50 @@ const NUMBER_PATTERN = '[+-]?(?:\d+(?:\.\d+)?|\.\d+)';
 const HUE_PATTERN    = '[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg)?';
 
 $testCases = [
-    'srgb-red'           => ['input' => 'color(srgb 1 0 0)', 'space' => 'srgb'],
-    'srgb-green'         => ['input' => 'color(srgb 0 1 0)', 'space' => 'srgb'],
-    'srgb-blue'          => ['input' => 'color(srgb 0 0 1)', 'space' => 'srgb'],
-    'srgb-white'         => ['input' => 'color(srgb 1 1 1)', 'space' => 'srgb'],
-    'srgb-black'         => ['input' => 'color(srgb 0 0 0)', 'space' => 'srgb'],
-    'srgb-gray'          => ['input' => 'color(srgb 0.5 0.5 0.5)', 'space' => 'srgb'],
-    'srgb-linear-red'    => ['input' => 'color(srgb-linear 1 0 0)', 'space' => 'srgb-linear'],
-    'srgb-linear-white'  => ['input' => 'color(srgb-linear 1 1 1)', 'space' => 'srgb-linear'],
-    'display-p3-red'     => ['input' => 'color(display-p3 1 0 0)', 'space' => 'display-p3'],
-    'display-p3-green'   => ['input' => 'color(display-p3 0 1 0)', 'space' => 'display-p3'],
-    'display-p3-blue'    => ['input' => 'color(display-p3 0 0 1)', 'space' => 'display-p3'],
-    'display-p3-linear'  => ['input' => 'color(display-p3-linear 1 0 0)', 'space' => 'display-p3-linear'],
-    'a98-rgb-red'        => ['input' => 'color(a98-rgb 1 0 0)', 'space' => 'a98-rgb'],
-    'a98-rgb-green'      => ['input' => 'color(a98-rgb 0 1 0)', 'space' => 'a98-rgb'],
-    'prophoto-rgb-red'   => ['input' => 'color(prophoto-rgb 1 0 0)', 'space' => 'prophoto-rgb'],
-    'prophoto-rgb-green' => ['input' => 'color(prophoto-rgb 0 1 0)', 'space' => 'prophoto-rgb'],
-    'rec2020-red'        => ['input' => 'color(rec2020 1 0 0)', 'space' => 'rec2020'],
-    'rec2020-green'      => ['input' => 'color(rec2020 0 1 0)', 'space' => 'rec2020'],
-    'rec2020-blue'       => ['input' => 'color(rec2020 0 0 1)', 'space' => 'rec2020'],
-    'xyz-d65-white'      => ['input' => 'color(xyz-d65 0.9505 1.0000 1.0890)', 'space' => 'xyz-d65'],
-    'xyz-d65-gray'       => ['input' => 'color(xyz-d65 0.2 0.2 0.2)', 'space' => 'xyz-d65'],
-    'xyz-d50-white'      => ['input' => 'color(xyz-d50 0.9643 1.0000 0.8251)', 'space' => 'xyz-d50'],
-    'lab-white'          => ['input' => 'lab(100% 0 0)', 'space' => 'lab'],
-    'lab-red'            => ['input' => 'lab(54.29% 80.8 69.89)', 'space' => 'lab'],
-    'lab-green'          => ['input' => 'lab(87.82% -79.27 80.99)', 'space' => 'lab'],
-    'lab-blue'           => ['input' => 'lab(29.57% 68.29 -112.03)', 'space' => 'lab'],
-    'lch-white'          => ['input' => 'lch(100% 0 0)', 'space' => 'lch'],
-    'lch-red'            => ['input' => 'lch(54.29% 106.83 40.85)', 'space' => 'lch'],
-    'lch-green'          => ['input' => 'lch(87.82% 113.32 134.28)', 'space' => 'lch'],
-    'oklab-white'        => ['input' => 'oklab(100% 0 0)', 'space' => 'oklab'],
-    'oklab-red'          => ['input' => 'oklab(62.8% 0.2249 0.1258)', 'space' => 'oklab'],
-    'oklab-green'        => ['input' => 'oklab(86.64% -0.2339 0.1795)', 'space' => 'oklab'],
-    'oklab-blue'         => ['input' => 'oklab(45.2% -0.0325 -0.3115)', 'space' => 'oklab'],
-    'oklch-white'        => ['input' => 'oklch(100% 0 0)', 'space' => 'oklch'],
-    'oklch-red'          => ['input' => 'oklch(62.8% 0.2577 29.23)', 'space' => 'oklch'],
-    'oklch-green'        => ['input' => 'oklch(86.64% 0.2949 142.49)', 'space' => 'oklch'],
-    'oklch-blue'         => ['input' => 'oklch(45.2% 0.3132 264.05)', 'space' => 'oklch'],
-    'hsl-red'            => ['input' => 'hsl(0 100% 50%)', 'space' => 'hsl'],
-    'hsl-green'          => ['input' => 'hsl(120 100% 50%)', 'space' => 'hsl'],
-    'hsl-blue'           => ['input' => 'hsl(240 100% 50%)', 'space' => 'hsl'],
-    'hwb-red'            => ['input' => 'hwb(0 0% 0%)', 'space' => 'hwb'],
-    'hwb-green'          => ['input' => 'hwb(120 0% 0%)', 'space' => 'hwb'],
+    'srgb-red'            => ['input' => 'color(srgb 1 0 0)', 'space' => 'srgb'],
+    'srgb-green'          => ['input' => 'color(srgb 0 1 0)', 'space' => 'srgb'],
+    'srgb-blue'           => ['input' => 'color(srgb 0 0 1)', 'space' => 'srgb'],
+    'srgb-white'          => ['input' => 'color(srgb 1 1 1)', 'space' => 'srgb'],
+    'srgb-black'          => ['input' => 'color(srgb 0 0 0)', 'space' => 'srgb'],
+    'srgb-gray'           => ['input' => 'color(srgb 0.5 0.5 0.5)', 'space' => 'srgb'],
+    'srgb-linear-red'     => ['input' => 'color(srgb-linear 1 0 0)', 'space' => 'srgb-linear'],
+    'srgb-linear-white'   => ['input' => 'color(srgb-linear 1 1 1)', 'space' => 'srgb-linear'],
+    'display-p3-red'      => ['input' => 'color(display-p3 1 0 0)', 'space' => 'display-p3'],
+    'display-p3-green'    => ['input' => 'color(display-p3 0 1 0)', 'space' => 'display-p3'],
+    'display-p3-blue'     => ['input' => 'color(display-p3 0 0 1)', 'space' => 'display-p3'],
+    'display-p3-linear'   => ['input' => 'color(display-p3-linear 1 0 0)', 'space' => 'display-p3-linear'],
+    'a98-rgb-red'         => ['input' => 'color(a98-rgb 1 0 0)', 'space' => 'a98-rgb'],
+    'a98-rgb-green'       => ['input' => 'color(a98-rgb 0 1 0)', 'space' => 'a98-rgb'],
+    'prophoto-rgb-red'    => ['input' => 'color(prophoto-rgb 1 0 0)', 'space' => 'prophoto-rgb'],
+    'prophoto-rgb-green'  => ['input' => 'color(prophoto-rgb 0 1 0)', 'space' => 'prophoto-rgb'],
+    'rec2020-red'         => ['input' => 'color(rec2020 1 0 0)', 'space' => 'rec2020'],
+    'rec2020-green'       => ['input' => 'color(rec2020 0 1 0)', 'space' => 'rec2020'],
+    'rec2020-blue'        => ['input' => 'color(rec2020 0 0 1)', 'space' => 'rec2020'],
+    'xyz-d65-white'       => ['input' => 'color(xyz-d65 0.9505 1.0000 1.0890)', 'space' => 'xyz-d65'],
+    'xyz-d65-gray'        => ['input' => 'color(xyz-d65 0.2 0.2 0.2)', 'space' => 'xyz-d65'],
+    'xyz-d50-white'       => ['input' => 'color(xyz-d50 0.9643 1.0000 0.8251)', 'space' => 'xyz-d50'],
+    'lab-white'           => ['input' => 'lab(100% 0 0)', 'space' => 'lab'],
+    'lab-red'             => ['input' => 'lab(54.29% 80.8 69.89)', 'space' => 'lab'],
+    'lab-green'           => ['input' => 'lab(87.82% -79.27 80.99)', 'space' => 'lab'],
+    'lab-blue'            => ['input' => 'lab(29.57% 68.29 -112.03)', 'space' => 'lab'],
+    'lch-white'           => ['input' => 'lch(100% 0 0)', 'space' => 'lch'],
+    'lch-red'             => ['input' => 'lch(54.29% 106.83 40.85)', 'space' => 'lch'],
+    'lch-green'           => ['input' => 'lch(87.82% 113.32 134.28)', 'space' => 'lch'],
+    'oklab-white'         => ['input' => 'oklab(100% 0 0)', 'space' => 'oklab'],
+    'oklab-red'           => ['input' => 'oklab(62.8% 0.2249 0.1258)', 'space' => 'oklab'],
+    'oklab-green'         => ['input' => 'oklab(86.64% -0.2339 0.1795)', 'space' => 'oklab'],
+    'oklab-blue'          => ['input' => 'oklab(45.2% -0.0325 -0.3115)', 'space' => 'oklab'],
+    'oklab-scale-control' => ['input' => 'oklab(50% 0.03 0.04 / 0.4)', 'space' => 'oklab'],
+    'oklch-white'         => ['input' => 'oklch(100% 0 0)', 'space' => 'oklch'],
+    'oklch-red'           => ['input' => 'oklch(62.8% 0.2577 29.23)', 'space' => 'oklch'],
+    'oklch-green'         => ['input' => 'oklch(86.64% 0.2949 142.49)', 'space' => 'oklch'],
+    'oklch-blue'          => ['input' => 'oklch(45.2% 0.3132 264.05)', 'space' => 'oklch'],
+    'oklch-scale-control' => ['input' => 'oklch(0.5 0.05 53.130102354156 / 0.4)', 'space' => 'oklch'],
+    'hsl-red'             => ['input' => 'hsl(0 100% 50%)', 'space' => 'hsl'],
+    'hsl-green'           => ['input' => 'hsl(120 100% 50%)', 'space' => 'hsl'],
+    'hsl-blue'            => ['input' => 'hsl(240 100% 50%)', 'space' => 'hsl'],
+    'hwb-red'             => ['input' => 'hwb(0 0% 0%)', 'space' => 'hwb'],
+    'hwb-green'           => ['input' => 'hwb(120 0% 0%)', 'space' => 'hwb'],
 ];
 
 $targetSpaces = [
@@ -89,30 +91,32 @@ $targetSpaces = [
     'hwb',
 ];
 
-$options               = parseCliOptions($argv ?? []);
-$pythonCommand         = resolvePythonCommand($options);
-$pythonColourAvailable = $pythonCommand !== null && isPythonColourAvailable($pythonCommand);
-$colorjsAvailable      = is_dir(__DIR__ . '/node_modules/colorjs.io');
-$sassModule            = resolveSassModule();
-$sassAvailable         = $sassModule !== null;
+$options       = parseCliOptions($argv ?? []);
+$pythonCommand = resolvePythonCommand($options);
+$sassModule    = resolveSassModule();
+$tasks         = buildTasks($testCases, $targetSpaces);
+$irisResults   = loadIrisResults($tasks);
 
-$tools = [
-    'colorjs'       => $colorjsAvailable,
-    'python-colour' => $pythonColourAvailable,
-    'sass'          => $sassAvailable ? $sassModule : false,
+$runs = [
+    'colorjs' => is_dir(__DIR__ . '/node_modules/colorjs.io') ? loadColorJsResults($tasks) : null,
+    'python'  => $pythonCommand !== null ? loadPythonColourResults($tasks, $pythonCommand) : null,
+    'sass'    => $sassModule !== null ? loadSassResults($tasks, $sassModule) : null,
 ];
 
-$tasks          = buildTasks($testCases, $targetSpaces);
-$irisResults    = loadIrisResults($tasks);
-$colorjsResults = $colorjsAvailable ? loadColorJsResults($tasks) : [];
-$pythonResults  = $pythonColourAvailable ? loadPythonColourResults($tasks, $pythonCommand) : [];
-$sassResults    = $sassAvailable ? loadSassResults($tasks, $sassModule) : [];
+$versions           = ['bugo/iris' => irisSourceVersion(), 'PHP' => PHP_VERSION];
+$controlResults     = ['bugo/iris' => $irisResults];
+$externalResultSets = [];
 
-$externalResultSets = [
-    'colorjs' => $colorjsResults,
-    'python'  => $pythonResults,
-    'sass'    => $sassResults,
-];
+foreach ($runs as $tool => $run) {
+    $externalResultSets[$tool] = $run['results'] ?? [];
+    if ($run !== null) {
+        $controlResults[$tool] = $externalResultSets[$tool];
+
+        $versions += $run['versions'] ?? [];
+    }
+}
+
+verifyScaleControl($controlResults);
 
 $allRows = [];
 
@@ -130,22 +134,27 @@ foreach ($tasks as $task) {
         'Input'          => $task['label'],
         'Source'         => $task['sourceSpace'],
         'Target'         => $task['targetSpace'],
-        'bugo/iris'      => formatValues($iris),
-        'colorjs.io'     => formatValues($external['colorjs']),
-        'colour-science' => formatValues($external['python']),
-        'Dart Sass'      => formatValues($external['sass']),
+        'bugo/iris'      => $iris,
+        'colorjs.io'     => $external['colorjs'],
+        'colour-science' => $external['python'],
+        'Dart Sass'      => $external['sass'],
         'Match'          => $match,
     ];
 }
 
 $summary   = summarizeMatches($tasks, $irisResults, $externalResultSets);
-$timestamp = date('Y-m-d H:i:s');
+$timestamp = date('Y-m-d H:i:s T');
 
 $reportPayload = [
     'generatedAt' => $timestamp,
-    'tools'       => $tools,
+    'tools'       => [
+        'colorjs'       => $runs['colorjs'] !== null,
+        'python-colour' => $runs['python'] !== null,
+        'sass'          => $sassModule ?? false,
+    ],
+    'toolVersions' => $versions,
     'summary'     => $summary,
-    'results'     => $allRows,
+    'results'     => array_map('formatJsonRow', $allRows),
 ];
 
 file_put_contents(
@@ -153,7 +162,7 @@ file_put_contents(
     json_encode($reportPayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
 );
 
-$markdownReport = renderMarkdownReport($allRows, $summary, $tools, $timestamp);
+$markdownReport = renderMarkdownReport($allRows, $summary, $versions, $timestamp);
 
 file_put_contents(__DIR__ . '/comparisons_results.md', $markdownReport);
 
@@ -220,51 +229,87 @@ function taskKey(string $label, string $targetSpace): string
     return $label . '|' . $targetSpace;
 }
 
-function findPythonCommand(): ?string
+function irisSourceVersion(): string
 {
-    foreach (pythonCommandCandidates() as $command) {
-        $result = runCommand($command . ' --version');
+    $revision = runCommand(buildCommandLine('git', '-C', __DIR__, 'rev-parse', '--short=12', 'HEAD'));
+    $hash     = trim($revision['output']);
 
-        if ($result['exitCode'] === 0) {
-            return $command;
-        }
+    if ($revision['exitCode'] !== 0 || ! ctype_xdigit($hash)) {
+        return 'local source (revision unavailable)';
     }
 
-    return null;
+    $workingTree = runCommand(buildCommandLine('git', '-C', __DIR__, 'diff', '--quiet', 'HEAD', '--', 'src'));
+
+    return 'source at ' . $hash . ($workingTree['exitCode'] === 1 ? ' (modified src)' : '');
+}
+
+function verifyScaleControl(array $resultSets): void
+{
+    $expectedBySpace = [
+        'oklab' => [0.5, 0.03, 0.04, 0.4],
+        'oklch' => [0.5, 0.05, rad2deg(atan2(0.04, 0.03)), 0.4],
+    ];
+
+    foreach ($resultSets as $tool => $results) {
+        foreach (['oklab-scale-control', 'oklch-scale-control'] as $label) {
+            foreach ($expectedBySpace as $space => $values) {
+                $key      = taskKey($label, $space);
+                $expected = ['type' => $space, 'values' => $values];
+                $actual   = $results[$key] ?? null;
+                if (($actual['type'] ?? null) !== $space || compareResultSets($expected, $actual, $space) !== 'yes') {
+                    throw new RuntimeException($tool . ' failed scale control ' . $key
+                        . '. Expected ' . formatValues($expected) . ', got ' . formatValues($actual));
+                }
+            }
+        }
+    }
 }
 
 function resolvePythonCommand(array $options): ?string
 {
-    $cliCommand = $options['pythonCommand'] ?? null;
+    $configuredCommand = $options['pythonCommand'] ?? getenv('IRIS_PYTHON');
 
-    if (is_string($cliCommand) && $cliCommand !== '') {
-        return $cliCommand;
+    $commands = is_string($configuredCommand) && $configuredCommand !== ''
+        ? [$configuredCommand]
+        : pythonCommandCandidates();
+
+    $errors = [];
+
+    foreach ($commands as $command) {
+        $result = runCommand(buildCommandLine(
+            $command,
+            '-c',
+            'import colour; import numpy; from colour.utilities import ColourUsageWarning'
+        ));
+
+        if ($result['exitCode'] === 0) {
+            return $command;
+        }
+
+        $output   = trim($result['output']);
+        $errors[] = $command . ': ' . ($output !== '' ? $output : 'exit code ' . $result['exitCode']);
     }
 
-    $environmentCommand = getenv('IRIS_PYTHON');
+    fwrite(
+        STDERR,
+        'colour-science is unavailable. Set IRIS_PYTHON to a Python command that can import colour.'
+        . PHP_EOL . implode(PHP_EOL, $errors) . PHP_EOL
+    );
 
-    if (is_string($environmentCommand) && $environmentCommand !== '') {
-        return $environmentCommand;
-    }
-
-    return findPythonCommand();
-}
-
-function isPythonColourAvailable(string $pythonCommand): bool
-{
-    $result = runCommand($pythonCommand . " -c \"import colour; print('ok')\"");
-
-    return $result['exitCode'] === 0 && trim($result['stdout']) === 'ok';
+    return null;
 }
 
 function pythonCommandCandidates(): array
 {
-    return [
-        'python',
-        'python3',
-        'py -3',
-        'py',
-    ];
+    $commands   = ['python', 'python3', 'py -3', 'py'];
+    $venvPython = PHP_OS_FAMILY === 'Windows' ? '/.venv/Scripts/python.exe' : '/.venv/bin/python';
+    $venvPython = __DIR__ . $venvPython;
+
+    if (is_file($venvPython)) {
+        array_unshift($commands, escapeshellarg($venvPython));
+    }
+
+    return $commands;
 }
 
 /**
@@ -290,30 +335,25 @@ function runCommand(string $command): array
     $descriptors = [
         0 => ['pipe', 'r'],
         1 => ['pipe', 'w'],
-        2 => ['pipe', 'w'],
+        2 => ['redirect', 1],
     ];
 
     $process = @proc_open($command, $descriptors, $pipes);
 
     if (! is_resource($process)) {
         return [
-            'stdout'   => '',
-            'stderr'   => '',
+            'output'   => '',
             'exitCode' => 1,
         ];
     }
 
     fclose($pipes[0]);
 
-    $stdout = stream_get_contents($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-
+    $output = stream_get_contents($pipes[1]);
     fclose($pipes[1]);
-    fclose($pipes[2]);
 
     return [
-        'stdout'   => is_string($stdout) ? $stdout : '',
-        'stderr'   => is_string($stderr) ? $stderr : '',
+        'output'   => is_string($output) ? $output : '',
         'exitCode' => proc_close($process),
     ];
 }
@@ -393,25 +433,25 @@ function parseInputColor(string $inputColor): ?array
     }
 
     if (preg_match(
-        '/^oklab\(\s*(' . NUMBER_PATTERN . ')%?\s+(' . NUMBER_PATTERN . ')\s+(' . NUMBER_PATTERN . ')(?:\s*\/\s*(' . NUMBER_PATTERN . '))?\s*\)$/',
+        '/^oklab\(\s*(' . NUMBER_PATTERN . '%?)\s+(' . NUMBER_PATTERN . ')\s+(' . NUMBER_PATTERN . ')(?:\s*\/\s*(' . NUMBER_PATTERN . '))?\s*\)$/',
         $trimmed,
         $matches
     )) {
         return [
             'space'  => 'oklab',
-            'values' => [(float) $matches[1] / 100.0, (float) $matches[2], (float) $matches[3]],
+            'values' => [parseOkLightness($matches[1]), (float) $matches[2], (float) $matches[3]],
             'alpha'  => isset($matches[4]) ? (float) $matches[4] : 1.0,
         ];
     }
 
     if (preg_match(
-        '/^oklch\(\s*(' . NUMBER_PATTERN . ')%?\s+(' . NUMBER_PATTERN . ')\s+(' . HUE_PATTERN . ')(?:\s*\/\s*(' . NUMBER_PATTERN . '))?\s*\)$/',
+        '/^oklch\(\s*(' . NUMBER_PATTERN . '%?)\s+(' . NUMBER_PATTERN . ')\s+(' . HUE_PATTERN . ')(?:\s*\/\s*(' . NUMBER_PATTERN . '))?\s*\)$/',
         $trimmed,
         $matches
     )) {
         return [
             'space'  => 'oklch',
-            'values' => [(float) $matches[1] / 100.0, (float) $matches[2], parseHue($matches[3])],
+            'values' => [parseOkLightness($matches[1]), (float) $matches[2], parseHue($matches[3])],
             'alpha'  => isset($matches[4]) ? (float) $matches[4] : 1.0,
         ];
     }
@@ -446,6 +486,11 @@ function parseInputColor(string $inputColor): ?array
 function parseHue(string $value): float
 {
     return (float) str_replace('deg', '', $value);
+}
+
+function parseOkLightness(string $value): float
+{
+    return str_ends_with($value, '%') ? (float) substr($value, 0, -1) / 100.0 : (float) $value;
 }
 
 function convertParsedInputToXyzD65(array $parsed, SpaceConverter $converter, SpaceRouter $router): ?XyzColor
@@ -663,7 +708,9 @@ function loadColorJsResults(array $tasks): array
 {
     $script = <<<'JS'
     const fs = require('fs');
-    const Color = require(process.argv[3]).default;
+    const modulePath = process.argv[3];
+    const Color = require(modulePath).default;
+    const { version } = require(modulePath + '/package.json');
 
     const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
     const spaceMap = {
@@ -711,7 +758,7 @@ function loadColorJsResults(array $tasks): array
 
       try {
         const converted = new Color(task.input).to(target);
-        const values = [...converted.coords, converted.alpha].map((value) => Number(Number(value).toFixed(6)));
+        const values = [...converted.coords, converted.alpha].map(Number);
         normalizeHue(task.targetSpace, values);
         results[task.key] = { type: task.targetSpace, values };
       } catch (error) {
@@ -719,7 +766,10 @@ function loadColorJsResults(array $tasks): array
       }
     }
 
-    process.stdout.write(JSON.stringify(results));
+    process.stdout.write(JSON.stringify({
+      versions: { 'colorjs.io': version, 'Node.js': process.versions.node },
+      results,
+    }));
     JS;
 
     $modulePath = __DIR__ . '/node_modules/colorjs.io';
@@ -734,29 +784,6 @@ function loadSassResults(array $tasks, string $sassModule): array
     const sass = require(process.argv[3]);
 
     const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-
-    // Dart Sass' color.to-space() $space argument names. Mostly match the CSS Color 4
-    // predefined-color-space / xyz / lab-ish identifiers. Note: "display-p3-linear" is
-    // NOT part of the CSS Color 4 spec itself (only "display-p3" is standard), but Dart
-    // Sass supports it anyway as its own extension for the linear variant - verified
-    // empirically to produce bit-identical values to xyzD65ToLinP3() in SpaceConverter.
-    const spaceMap = {
-      srgb: 'srgb',
-      'srgb-linear': 'srgb-linear',
-      'display-p3': 'display-p3',
-      'display-p3-linear': 'display-p3-linear',
-      'a98-rgb': 'a98-rgb',
-      'prophoto-rgb': 'prophoto-rgb',
-      rec2020: 'rec2020',
-      'xyz-d65': 'xyz-d65',
-      'xyz-d50': 'xyz-d50',
-      lab: 'lab',
-      lch: 'lch',
-      oklab: 'oklab',
-      oklch: 'oklch',
-      hsl: 'hsl',
-      hwb: 'hwb',
-    };
 
     const channelNames = {
       srgb: ['red', 'green', 'blue'],
@@ -793,34 +820,47 @@ function loadSassResults(array $tasks, string $sassModule): array
     }
 
     async function convertOne(task) {
-      const mappedSpace = spaceMap[task.targetSpace];
+      const space = task.targetSpace;
+      const channels = channelNames[space];
 
-      if (!mappedSpace) {
+      if (!channels) {
         return null;
       }
 
-      const [c1, c2, c3] = channelNames[task.targetSpace];
+      const [c1, c2, c3] = channels;
 
       const scss = `
         @use "sass:color";
         $__iris_c: ${task.input};
-        $__iris_r: color.to-space($__iris_c, ${mappedSpace});
-        .x {
-          --v: #{color.channel($__iris_r, '${c1}')},#{color.channel($__iris_r, '${c2}')},#{color.channel($__iris_r, '${c3}')},#{color.channel($__iris_r, 'alpha')};
-        }
+        $__iris_r: color.to-space($__iris_c, ${space});
+        $__iris_channels: iris-read-channels(
+          color.channel($__iris_r, '${c1}'),
+          color.channel($__iris_r, '${c2}'),
+          color.channel($__iris_r, '${c3}'),
+          color.channel($__iris_r, 'alpha')
+        );
       `;
 
       try {
-        const compiled = await sass.compileStringAsync(scss);
-        const match = compiled.css.match(/--v:\s*([^;]+);/);
+        let values;
+        await sass.compileStringAsync(scss, {
+          functions: {
+            'iris-read-channels($first, $second, $third, $alpha)': (args) => {
+              values = args.map((arg, index) => {
+                const number = arg.assertNumber();
+                const okLightness = index === 0 && (space === 'oklab' || space === 'oklch');
 
-        if (!match) {
+                return okLightness && number.hasUnit('%') ? number.value / 100 : number.value;
+              });
+
+              return sass.sassNull;
+            },
+          },
+        });
+
+        if (!values) {
           return null;
         }
-
-        const values = match[1]
-          .split(',')
-          .map((component) => Number(Number(component.trim().replace(/deg$|%$/, '')).toFixed(6)));
 
         normalizeHue(task.targetSpace, values);
 
@@ -837,7 +877,11 @@ function loadSassResults(array $tasks, string $sassModule): array
         results[task.key] = await convertOne(task);
       }
 
-      process.stdout.write(JSON.stringify(results));
+      const [implementation, version] = sass.info.split('\t');
+      process.stdout.write(JSON.stringify({
+        versions: { 'Dart Sass': `${version} (${implementation})`, 'Node.js': process.versions.node },
+        results,
+      }));
     })();
     JS;
 
@@ -859,13 +903,9 @@ function loadPythonColourResults(array $tasks, string $pythonCommand): array
     warnings.filterwarnings('ignore', category=RuntimeWarning, module='colour')
     warnings.filterwarnings('ignore', message='.*related API features are not available.*')
 
-    try:
-        import colour
-        import numpy as np
-        from colour.utilities import ColourUsageWarning
-    except Exception:
-        print(json.dumps({}))
-        sys.exit(0)
+    import colour
+    import numpy as np
+    from colour.utilities import ColourUsageWarning
 
     warnings.filterwarnings('ignore', category=ColourUsageWarning)
     np.seterr(invalid='ignore')
@@ -902,9 +942,12 @@ function loadPythonColourResults(array $tasks, string $pythonCommand): array
             if not is_finite_number(numeric):
                 return None
 
-            sanitized.append(round(numeric, 6))
+            sanitized.append(numeric)
 
         return sanitized
+
+    def parse_ok_lightness(value):
+        return float(value[:-1]) / 100.0 if value.endswith('%') else float(value)
 
     def cartesian_from_polar(chroma, hue):
         hue_rad = math.radians(hue)
@@ -986,6 +1029,12 @@ function loadPythonColourResults(array $tasks, string $pythonCommand): array
             )
         )
 
+    def apply_rgb_transfer(values, space_name, transfer):
+        if space_name == 'Adobe RGB (1998)':
+            return np.asarray(transfer(values, negative_number_handling='Mirror'))
+
+        return np.asarray(transfer(values))
+
     def convert_xyz_to_rgb_space(xyz, space_name, linear_output):
         colorspace = colour.RGB_COLOURSPACES[space_name]
         rgb_linear = colour.XYZ_to_RGB(
@@ -998,11 +1047,11 @@ function loadPythonColourResults(array $tasks, string $pythonCommand): array
         if linear_output:
             return np.asarray(rgb_linear)
 
-        return np.asarray(colorspace.cctf_encoding(rgb_linear))
+        return apply_rgb_transfer(rgb_linear, space_name, colorspace.cctf_encoding)
 
     def convert_rgb_space_to_xyz(values, space_name, linear_input):
         colorspace = colour.RGB_COLOURSPACES[space_name]
-        rgb_linear = np.asarray(values) if linear_input else np.asarray(colorspace.cctf_decoding(values))
+        rgb_linear = np.asarray(values) if linear_input else apply_rgb_transfer(values, space_name, colorspace.cctf_decoding)
 
         return np.asarray(
             colour.RGB_to_XYZ(
@@ -1028,13 +1077,13 @@ function loadPythonColourResults(array $tasks, string $pythonCommand): array
         if match:
             return 'lch', [float(match.group(1)), float(match.group(2)), float(match.group(3).replace('deg', ''))], float(match.group(4) or 1.0)
 
-        match = re.match(r'^oklab\(\s*(' + NUMBER + r')%?\s+(' + NUMBER + r')\s+(' + NUMBER + r')(?:\s*/\s*(' + NUMBER + r'))?\s*\)$', lowered)
+        match = re.match(r'^oklab\(\s*(' + NUMBER + r'%?)\s+(' + NUMBER + r')\s+(' + NUMBER + r')(?:\s*/\s*(' + NUMBER + r'))?\s*\)$', lowered)
         if match:
-            return 'oklab', [float(match.group(1)) / 100.0, float(match.group(2)), float(match.group(3))], float(match.group(4) or 1.0)
+            return 'oklab', [parse_ok_lightness(match.group(1)), float(match.group(2)), float(match.group(3))], float(match.group(4) or 1.0)
 
-        match = re.match(r'^oklch\(\s*(' + NUMBER + r')%?\s+(' + NUMBER + r')\s+(' + HUE + r')(?:\s*/\s*(' + NUMBER + r'))?\s*\)$', lowered)
+        match = re.match(r'^oklch\(\s*(' + NUMBER + r'%?)\s+(' + NUMBER + r')\s+(' + HUE + r')(?:\s*/\s*(' + NUMBER + r'))?\s*\)$', lowered)
         if match:
-            return 'oklch', [float(match.group(1)) / 100.0, float(match.group(2)), float(match.group(3).replace('deg', ''))], float(match.group(4) or 1.0)
+            return 'oklch', [parse_ok_lightness(match.group(1)), float(match.group(2)), float(match.group(3).replace('deg', ''))], float(match.group(4) or 1.0)
 
         match = re.match(r'^hsl\(\s*(' + HUE + r')\s*(?:,|\s)\s*(' + NUMBER + r')%?\s*(?:,|\s)\s*(' + NUMBER + r')%?(?:\s*/\s*(' + NUMBER + r'))?\s*\)$', lowered)
         if match:
@@ -1121,15 +1170,15 @@ function loadPythonColourResults(array $tasks, string $pythonCommand): array
         if target_space == 'hwb' and values[1] + values[2] >= 99.999999:
             values[0] = 0.0
 
-        rounded = sanitize_values(values)
+        channels = sanitize_values(values)
         alpha_value = sanitize_values([alpha])
 
-        if rounded is None or alpha_value is None:
+        if channels is None or alpha_value is None:
             return None
 
-        rounded.append(alpha_value[0])
+        channels.append(alpha_value[0])
 
-        return {'type': target_space, 'values': rounded}
+        return {'type': target_space, 'values': channels}
 
     with open(sys.argv[1], 'r', encoding='utf8') as handle:
         tasks = json.load(handle)
@@ -1153,7 +1202,10 @@ function loadPythonColourResults(array $tasks, string $pythonCommand): array
         except Exception:
             results[task['key']] = None
 
-    print(json.dumps(results))
+    print(json.dumps({
+        'versions': {'colour-science': colour.__version__, 'Python': sys.version.split()[0], 'NumPy': np.__version__},
+        'results': results,
+    }))
     PYTHON;
 
     return loadExternalResults($tasks, 'python-colour', $script, $pythonCommand);
@@ -1207,13 +1259,14 @@ function loadExternalResults(array $tasks, string $prefix, string $script, strin
         return [];
     }
 
-    if (! is_array($decoded)) {
+    if (! is_array($decoded) || ! is_array($decoded['versions'] ?? null) || ! is_array($decoded['results'] ?? null)) {
         return [];
     }
 
-    return array_map(function ($value) {
-        return normalizeExternalResult($value);
-    }, $decoded);
+    return [
+        'versions' => $decoded['versions'],
+        'results'  => array_map('normalizeExternalResult', $decoded['results']),
+    ];
 }
 
 function buildCommandLine(string $command, string ...$arguments): string
@@ -1458,6 +1511,16 @@ function formatValues(?array $data): string
     return $type . '(' . implode(', ', $formatted) . ')';
 }
 
+function formatJsonRow(array $row): array
+{
+    foreach (['bugo/iris', 'colorjs.io', 'colour-science', 'Dart Sass'] as $tool) {
+        $row['channels'][$tool] = $row[$tool]['values'] ?? null;
+        $row[$tool] = formatValues($row[$tool]);
+    }
+
+    return $row;
+}
+
 function formatValuesWithSwatch(?array $data): string
 {
     $formatted = formatValues($data);
@@ -1516,7 +1579,7 @@ function convertHwbValuesToSrgb(float $hue, float $whitenessPercent, float $blac
     return $converter->hwbToRgb($hue, $whitenessPercent / 100.0, $blacknessPercent / 100.0);
 }
 
-function renderMarkdownReport(array $rows, array $summary, array $tools, string $timestamp): string
+function renderMarkdownReport(array $rows, array $summary, array $versions, string $timestamp): string
 {
     $lines = [];
     $lines[] = '# Color Conversion Comparison Report';
@@ -1525,12 +1588,23 @@ function renderMarkdownReport(array $rows, array $summary, array $tools, string 
     $lines[] = '';
     $lines[] = '## Tools';
     $lines[] = '';
-    $lines[] = '| Tool | Status |';
-    $lines[] = '|------|--------|';
-    $lines[] = '| bugo/iris | ✓ |';
-    $lines[] = '| colorjs.io | ' . ($tools['colorjs'] ? '✓' : '✗') . ' |';
-    $lines[] = '| colour-science | ' . ($tools['python-colour'] ? '✓' : '✗') . ' |';
-    $lines[] = '| Dart Sass | ' . ($tools['sass'] !== false ? '✓ (' . $tools['sass'] . ')' : '✗') . ' |';
+    $lines[] = '| Tool | Version |';
+    $lines[] = '|------|---------|';
+    foreach (['bugo/iris', 'PHP', 'Node.js', 'colorjs.io', 'Dart Sass', 'Python', 'colour-science', 'NumPy'] as $tool) {
+        $lines[] = '| ' . $tool . ' | ' . escapeMarkdownCell($versions[$tool] ?? 'unavailable') . ' |';
+    }
+
+    $lines[] = '';
+    $lines[] = '## Comparison method';
+    $lines[] = '';
+    $lines[] = 'The match column uses numeric channels before rounding the table to six places or rendering sRGB swatches.';
+    $lines[] = 'The JSON report retains those channels in `channels`. OKLab/OKLCh lightness uses the 0–1 reference scale.';
+    $lines[] = '';
+    $lines[] = 'The scale control represents the same color as `oklab(50% 0.03 0.04 / 0.4)` and `oklch(0.5 0.05 53.130102354156 / 0.4)`.';
+    $lines[] = 'Both forms must return lightness `0.5`, OKLab axes `0.03` and `0.04`, OKLCh chroma `0.05` and hue `53.130102°`, and alpha `0.4` within the comparison tolerances.';
+    $lines[] = '';
+    $lines[] = 'Absolute tolerances per channel are `0.005` for RGB, `0.0001` for XYZ and alpha, `0.01` for Lab/LCh, and `0.0001` for OKLab/OKLCh.';
+    $lines[] = 'HSL/HWB use `0.5` percentage points and hues use a circular distance of `0.5°`, with powerless hues ignored.';
     $lines[] = '';
     $lines[] = '## Summary';
     $lines[] = '';
@@ -1555,10 +1629,10 @@ function renderMarkdownReport(array $rows, array $summary, array $tools, string 
             . $row['Input'] . ' | '
             . $row['Source'] . ' | '
             . $row['Target'] . ' | '
-            . escapeMarkdownCell(formatStringWithSwatch($row['bugo/iris'])) . ' | '
-            . escapeMarkdownCell(formatStringWithSwatch($row['colorjs.io'])) . ' | '
-            . escapeMarkdownCell(formatStringWithSwatch($row['colour-science'])) . ' | '
-            . escapeMarkdownCell(formatStringWithSwatch($row['Dart Sass'])) . ' | '
+            . escapeMarkdownCell(formatValuesWithSwatch($row['bugo/iris'])) . ' | '
+            . escapeMarkdownCell(formatValuesWithSwatch($row['colorjs.io'])) . ' | '
+            . escapeMarkdownCell(formatValuesWithSwatch($row['colour-science'])) . ' | '
+            . escapeMarkdownCell(formatValuesWithSwatch($row['Dart Sass'])) . ' | '
             . $row['Match'] . ' |';
     }
 
@@ -1581,48 +1655,4 @@ function summaryLabel(string $matchKey): string
 function escapeMarkdownCell(string $value): string
 {
     return str_replace('|', '\|', $value);
-}
-
-function formatStringWithSwatch(string $formattedValue): string
-{
-    $parsed = parseFormattedColor($formattedValue);
-
-    return $parsed === null ? $formattedValue : formatValuesWithSwatch($parsed);
-}
-
-function parseFormattedColor(string $formattedValue): ?array
-{
-    if ($formattedValue === 'n/a') {
-        return null;
-    }
-
-    $openingParenthesis = strpos($formattedValue, '(');
-    $closingParenthesis = strrpos($formattedValue, ')');
-
-    if ($openingParenthesis === false || $closingParenthesis === false || $closingParenthesis <= $openingParenthesis) {
-        return null;
-    }
-
-    $type         = substr($formattedValue, 0, $openingParenthesis);
-    $valuesString = substr($formattedValue, $openingParenthesis + 1, $closingParenthesis - $openingParenthesis - 1);
-    $parts        = array_map('trim', explode(',', $valuesString));
-
-    if ($type === '' || $parts === []) {
-        return null;
-    }
-
-    $values = [];
-
-    foreach ($parts as $part) {
-        if ($part === '' || ! is_numeric($part)) {
-            return null;
-        }
-
-        $values[] = (float) $part;
-    }
-
-    return [
-        'type'   => $type,
-        'values' => $values,
-    ];
 }
