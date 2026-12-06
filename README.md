@@ -18,6 +18,8 @@ composer require bugo/iris
 ## Color spaces
 
 Iris supports the legacy CSS spaces and the modern color spaces used by `lab()`, `lch()`, `oklab()`, `oklch()`, and `color(...)`.
+The table gives reference scales for typed color objects. Color coordinates can be `null` for CSS `none`.
+Alpha defaults to `1.0`. Among the typed colors, only `XyzColor` accepts `null` for alpha.
 
 | Class        | Space     | Channels                                 |
 |--------------|-----------|------------------------------------------|
@@ -28,7 +30,7 @@ Iris supports the legacy CSS spaces and the modern color spaces used by `lab()`,
 | `LchColor`   | `lch`     | l (0-100), c, h (0-360), alpha (0-1)     |
 | `OklabColor` | `oklab`   | l (0-100), a, b, alpha (0-1)             |
 | `OklchColor` | `oklch`   | l (0-100), c, h (0-360), a (0-1)         |
-| `XyzColor`   | `xyz-*`   | x, y, z, alpha (0-1 or `null`)            |
+| `XyzColor`   | `xyz-*`   | x, y, z, alpha (0-1 or `null`)           |
 
 `XyzColor` carries a white point. Its constructor defaults to `XyzWhitePoint::D65`.
 Conversions to XYZ D50 select `XyzWhitePoint::D50`.
@@ -41,7 +43,7 @@ Alpha uses its own 0–1 scale. Negative RGB channels and channels above 1 are v
 calculations. `LiteralParser` normalizes hex and named colors at input, and `LiteralSerializer`
 quantizes the normalized channels when producing a hex literal.
 
-Use the following scales on both sides of `SpaceRouter::convertChannels()`.
+`SpaceRouter::convertChannels()` accepts and returns three numeric coordinates in the following scales. Carry alpha separately.
 
 | Space name | Channel order and scale |
 | --- | --- |
@@ -52,7 +54,8 @@ Use the following scales on both sides of `SpaceRouter::convertChannels()`.
 | `hsl`, `hwb` | Hue in degrees, then two percentages on the 0–100 scale |
 
 Typed `OklabColor` and `OklchColor` use 0–100 lightness. Pass `0.625` to the numeric router or
-`62.5` to either typed constructor for the same lightness. For CSS percentages, 100% corresponds
+`62.5` to either typed constructor for the same lightness. In CSS, `oklch(62.5% 0.15 55)` and
+`oklch(0.625 0.15 55)` use that same lightness. For CSS percentages, 100% corresponds
 to 125 on the Lab a/b axes, 150 for LCh chroma, and 0.4 on the OKLab a/b axes or for OKLCh chroma.
 The low-level `SpaceConverter::hslToRgb()` and `hwbToRgb()` accept percentages as fractions,
 so pass `0.5` for 50%.
@@ -69,7 +72,7 @@ retaining the calculated hue with zero saturation outside the 0–100 lightness 
 - `SpaceRouter`: convert numeric channels between named spaces or return a typed `RgbColor` or `XyzColor`.
 - `Serializer`: normalize CSS color strings and optionally convert supported functions to hex.
 - `CssSerializer`: serialize typed color objects back to CSS functions.
-- `LiteralConverter` and `LiteralSerializer`: convert hex and named colors to or from `RgbColor`.
+- `LiteralParser` and `LiteralSerializer`: convert hex and named colors to or from `RgbColor`.
 - `LegacyManipulator`, `PerceptualManipulator`, `SrgbManipulator`: adjust, mix, and transform colors at different abstraction levels.
 
 ## Usage
@@ -111,30 +114,43 @@ echo $xyz->x;
 $xyzFromChannels = $converter->srgbToXyzD65(1.0, 0.5, 0.0);
 ```
 
-Use `xyzToRgb()` to convert a typed XYZ color using its stored white point and alpha.
+Lab, LCh, and ProPhoto RGB use D50. sRGB, Display P3, A98 RGB, Rec. 2020, OKLab, and OKLCh use D65.
+The router adapts XYZ coordinates when the source and target use different white points. For typed XYZ,
+`xyzToRgb()` selects the conversion from the object's `whitePoint` and uses its alpha.
 
 ```php
-$rgb = new RgbColor(0.2, 0.4, 0.7, 0.375);
-$xyzD50 = $converter->rgbToXyzD50($rgb);
-$xyzD65 = $converter->xyzD50ToXyzD65($xyzD50);
-$restored = $converter->xyzToRgb($xyzD65); // alpha is 0.375
+use Bugo\Iris\Converters\SpaceConverter;
+use Bugo\Iris\Spaces\RgbColor;
+
+$converter = new SpaceConverter();
+$rgb       = new RgbColor(0.2, 0.4, 0.7, 0.375);
+$xyzD50    = $converter->rgbToXyzD50($rgb);
+$xyzD65    = $converter->xyzD50ToXyzD65($xyzD50);
+$restored  = $converter->xyzToRgb($xyzD65);        // alpha is 0.375
 ```
 
 `xyzD50ToRgb()` and `xyzD65ToRgb()` interpret coordinates in the space named by the method.
-Each XYZ-to-RGB method accepts an optional alpha override. For XYZ with a missing alpha,
+Each XYZ-to-RGB method accepts an optional `opacity` override. For XYZ with a missing alpha,
 `$xyz->alpha` is `null` and `getAlpha()` returns the effective numeric value `0.0`.
 White-point adaptation preserves the raw alpha and uses zero for missing XYZ coordinates in
 the matrix calculation. For interpolation, capture missing components from the source
 `getChannels()` and `alpha` before converting so they can be carried to analogous channels.
 `CssSerializer` uses the stored white point and emits missing components as `none`.
 
-The `*Channels*` methods are the low-level channel API. Methods that accept color objects such as `RgbColor` or `OklchColor` remain object-oriented entry points; both operate on the same normalized sRGB channels, so `rgbToOklch()` and `oklchToRgb()` round-trip exactly.
+### Conversion tolerances
+
+Color conversions use floating-point arithmetic. Compare coordinates in the same space and scale with
+a tolerance suited to the operation. The round-trip fixtures use an absolute tolerance of `1e-6` per
+normalized sRGB channel through Lab, LCh, OKLab, OKLCh, and XYZ, and `1e-8` for the translucent
+sRGB → XYZ D50 → XYZ D65 → sRGB fixture. These thresholds apply to those fixtures.
+Compare defined hues by the shortest angular distance around 360°. Hex output quantizes channels to bytes
+and is checked as an exact string. [Conversion tests](https://github.com/dragomano/iris/blob/main/tests/Feature/ColorContractRegressionTest.php)
 
 ### Routing by space name
 
 ```php
-use Bugo\Iris\SpaceRouter;
 use Bugo\Iris\Exceptions\UnsupportedColorSpace;
+use Bugo\Iris\SpaceRouter;
 
 $router = new SpaceRouter();
 
@@ -143,7 +159,7 @@ $router = new SpaceRouter();
 
 try {
     $rgba = $router->convertToRgba('display-p3', 1.0, 0.5, 0.0, 1.0);
-    echo $rgba->r; // normalized 0-1
+    echo $rgba->r; // approximately 1.0740 on the normalized sRGB scale
 } catch (UnsupportedColorSpace $e) {
     // unknown color space
 }
@@ -153,18 +169,22 @@ echo $xyz->y;
 ```
 
 `convertChannels()` returns three numeric channels using the [scales above](#channel-scales-and-conventions).
-It preserves extended-range RGB and returns identical-space inputs verbatim.
+It preserves extended-range RGB and returns identical-space inputs verbatim. `convertToRgba()` returns
+a `RgbColor` with the supplied alpha. Its direct `srgb` input is clamped to 0–1. Conversions from other
+spaces can produce extended-range sRGB channels, as the Display P3 example shows.
 
 ### Color manipulations
 
 ```php
+use Bugo\Iris\Converters\ModelConverter;
 use Bugo\Iris\Manipulators\LegacyManipulator;
 use Bugo\Iris\Spaces\RgbColor;
 
 $manipulator = new LegacyManipulator();
+$model       = new ModelConverter();
 $color       = new RgbColor(r: 0.784, g: 0.392, b: 0.196, a: 1.0);
 
-$gray      = $manipulator->grayscale($color);
+$gray      = $manipulator->grayscale($model->rgbToHslColor($color));
 $mixed     = $manipulator->mix($color, new RgbColor(0.0, 0.588, 1.0, 1.0), 0.5);
 $darker    = $manipulator->darken($color, 10.0);
 $saturated = $manipulator->saturate($color, 20.0);
@@ -216,9 +236,9 @@ $mixOklch = $resolver->mixOklch(
 
 If one side uses `null` for a channel, the other side wins instead of interpolating. If both sides are `null`, the result stays `null`.
 
-Every `mix*()` method takes an optional `$premultiplied` flag. Per CSS Color Level 4, interpolation should
-happen in premultiplied form when alpha differs between the two colors; the hue channel of cylindrical
-spaces is never premultiplied. `Serializer` enables the flag when resolving `color-mix()`.
+The typed mixing methods above accept `premultiplied: true` for CSS-style alpha interpolation.
+`Serializer` resolves `color-mix()` through `mixInSpace()`, which uses premultiplied alpha.
+Hue is interpolated separately in polar spaces.
 
 ### Hex encoding
 
@@ -244,19 +264,25 @@ use Bugo\Iris\LiteralParser;
 use Bugo\Iris\Serializers\LiteralSerializer;
 use Bugo\Iris\Spaces\RgbColor;
 
-$converter  = new LiteralParser();
+$parser     = new LiteralParser();
 $serializer = new LiteralSerializer();
 
-$rgbFromHex  = $converter->toRgb('#ff8000');
-$rgbFromName = $converter->toRgb('tomato');
+$rgbFromHex  = $parser->toRgb('#ff8000');
+$rgbFromName = $parser->toRgb('tomato');
 
 echo $serializer->serialize(new RgbColor(r: 1.0, g: 0.0, b: 0.0, a: 1.0));   // 'red'
 echo $serializer->serialize(new RgbColor(r: 1.0, g: 0.502, b: 0.0, a: 1.0)); // '#ff8000'
 ```
 
-### `Serializer` vs `CssSerializer`
+### CSS output modes
 
-Use `Serializer` when the input is already a CSS string and you want normalization or optional hex conversion.
+`Serializer::serialize($value, $outputHexColors)` accepts a CSS color string. Both modes normalize
+hex literals to lowercase and use the shortest equivalent form (`#rgb` or `#rgba` when possible).
+With `false`, other input is returned as supplied. With `true`, Iris also converts supported,
+computable functions to sRGB hex. It treats missing components as zero, clamps and rounds channels
+to bytes, and includes the alpha byte when it rounds below 255. Deferred expressions such as
+`rgb(var(--channels))` and unsupported color profiles pass through. Inputs classified as invalid
+by the functional parser return `#000`.
 
 ```php
 use Bugo\Iris\Serializers\Serializer;
@@ -266,9 +292,13 @@ $serializer = new Serializer();
 echo $serializer->serialize('#AABBCC', false);          // '#abc'
 echo $serializer->serialize('rgb(255, 128, 0)', true); // '#ff8000'
 echo $serializer->serialize('rgb(255, 128, 0)', false); // 'rgb(255, 128, 0)'
+echo $serializer->serialize('rgb(var(--channels))', true); // 'rgb(var(--channels))'
+echo $serializer->serialize('rgb(100% 0% 0% / none)', true); // '#f000'
 ```
 
-Use `CssSerializer` when the input is a typed color object and you want a CSS function string.
+`CssSerializer::toCss($color, $useHex = false)` writes a CSS function for a typed color. It emits
+`none` for missing coordinates and missing XYZ alpha, preserves fractional alpha, and omits the
+alpha component at full opacity. In `rgb()`, present RGB channels are clamped and rounded to bytes.
 
 ```php
 use Bugo\Iris\Serializers\CssSerializer;
@@ -277,32 +307,50 @@ use Bugo\Iris\Spaces\LabColor;
 use Bugo\Iris\Spaces\LchColor;
 use Bugo\Iris\Spaces\OklabColor;
 use Bugo\Iris\Spaces\OklchColor;
+use Bugo\Iris\Spaces\RgbColor;
 use Bugo\Iris\Spaces\XyzColor;
+use Bugo\Iris\Spaces\XyzWhitePoint;
 
 $serializer = new CssSerializer();
 $oklch      = new OklchColor(l: 70.0, c: 0.15, h: 55.0, a: 1.0);
 
 echo $serializer->toCss($oklch);       // 'oklch(70% 0.15 55)'
-echo $serializer->toCss($oklch, true); // still serialized as a CSS color string
+echo $serializer->toCss($oklch, true); // 'oklch(70% 0.15 55)'
 
 $hsl   = new HslColor(h: 30.0, s: 100.0, l: 50.0, a: 0.8);
 $lab   = new LabColor(l: 50.0, a: 20.0, b: -30.0, alpha: 1.0);
 $lch   = new LchColor(l: 70.0, c: 30.0, h: 180.0, alpha: 1.0);
 $oklab = new OklabColor(l: 50.0, a: 0.1, b: -0.05, alpha: 1.0);
 $xyz   = new XyzColor(x: 0.9505, y: 1.0, z: 1.0890);
+$d50   = new XyzColor(0.5, null, 0.2, alpha: null, whitePoint: XyzWhitePoint::D50);
+$rgb   = new RgbColor(1.0, null, 0.5, 0.998);
 
 echo $serializer->toCss($hsl);   // 'hsl(30 100% 50% / 0.80)'
 echo $serializer->toCss($lab);   // 'lab(50% 20 -30)'
 echo $serializer->toCss($lch);   // 'lch(70% 30 180)'
 echo $serializer->toCss($oklab); // 'oklab(50% 0.1 -0.05)'
 echo $serializer->toCss($xyz);   // 'color(xyz-d65 0.9505 1 1.089)'
+echo $serializer->toCss($d50);   // 'color(xyz-d50 0.5 none 0.2 / none)'
+echo $serializer->toCss($rgb);   // 'rgb(255 none 128 / 0.998)'
+echo $serializer->toCss($rgb, true); // '#ff0080fe'
 ```
 
-CSS function output preserves `none` and fractional alpha. For example, `new HslColor(30, null, 50, 0.003)` produces `hsl(30 none 50% / 0.003)`. `rgb()` uses byte-rounded RGB channels.
+`toCss($color, useHex: true)` selects hex only for `RgbColor` and uses the same policy as `toHex()`.
+Both return full-length `#rrggbb` or `#rrggbbaa` according to the rounded alpha byte and use zero for
+missing RGB channels. Other typed spaces keep their functional notation. Convert them to `RgbColor`
+first to use `toHex()`. Use `GamutMapper` before hex output when you need explicit gamut mapping.
 
-- `CssSerializer::toHex()` emits `#rrggbb` or `#rrggbbaa` based on the rounded alpha byte.
-- `LiteralSerializer` prefers a matching name for colors with alpha within `0.00001` of full opacity, otherwise it emits full-length hex. Translucent colors outside this tolerance include the alpha byte.
-- `Serializer` shortens hex to `#rgb` or `#rgba` when possible, including after opt-in conversion from a CSS function.
+`LiteralSerializer::serialize($rgb)` prefers a matching color name when the clamped alpha differs
+from `1.0` by less than `1e-5`. Otherwise it writes full-length hex. When the difference reaches
+that tolerance, the hex includes an alpha byte even if it rounds to `ff`.
+
+### Integrating with Sass
+
+Scale legacy Sass RGB channels by `1 / 255` when creating a `RgbColor` and multiply them by `255`
+when returning to a byte-scale API. `LiteralParser::toRgb()` already returns normalized channels.
+Divide typed OKLab/OKLCh lightness by `100` when passing it to the numeric router. Choose the output API
+according to whether the consumer needs an unchanged CSS expression, a typed CSS function, a named
+literal, or hex. Keep Sass-specific behavior and formatting in the compiler adapter.
 
 ### Model conversion
 
@@ -336,7 +384,10 @@ $labChanged = $manipulator->changeLab(
 );
 ```
 
-### Linear RGB manipulations
+### Numeric RGB manipulations
+
+`SrgbManipulator` adjusts the supplied channels on the 0–1 scale. Use `SpaceConverter::linSrgb()`
+first if the operation should work in linear light.
 
 ```php
 use Bugo\Iris\Manipulators\SrgbManipulator;
@@ -402,7 +453,7 @@ Use `LiteralParser::toRgb()` to get a normalized `RgbColor` from a name.
 
 ### ColorValueInterface
 
-All `Spaces/*` classes implement `Bugo\Iris\Contracts\ColorValueInterface`.
+The typed color classes implement `Bugo\Iris\Contracts\ColorValueInterface`.
 
 ```php
 use Bugo\Iris\Contracts\ColorValueInterface;
@@ -432,13 +483,13 @@ use Bugo\Iris\Exceptions\UnsupportedColorSpace;
 
 All exceptions extend `IrisException`, which extends `\RuntimeException`.
 
-- `UnsupportedColorSpace`: unknown space passed to `SpaceRouter` or other string-based conversion entry points.
-- `InvalidColorFormat`: malformed CSS color literals, unsupported function syntax, or invalid serialization input.
-- `InvalidColorChannel`: out-of-domain or malformed channel values for APIs that validate channel content.
+- `SpaceRouter` throws `UnsupportedColorSpace` for unknown spaces. `GamutMapper` uses the same exception for unsupported targets.
+- `GamutMapper` throws `InvalidColorChannel` for non-finite OKLCh coordinates.
+- `Serializer` uses the string results described under [CSS output modes](#css-output-modes). `InvalidColorFormat` is available as an exception type.
 
 ## Comparison with other implementations
 
-See [comparisons_results.md](comparisons_results.md) for the results.
+See [comparisons_results.md](https://github.com/dragomano/iris/blob/main/comparisons_results.md) for the results.
 
 ## Useful links
 
