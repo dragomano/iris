@@ -8,4 +8,5 @@ namespace Bugo\Iris\Serializers;
 enum ColorParsingStatus
 {
     case Deferred;
+    case Invalid;
 }

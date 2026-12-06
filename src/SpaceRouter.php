@@ -24,6 +24,16 @@ final readonly class SpaceRouter
         private SpaceConverter $colorSpaceConverter = new SpaceConverter(),
     ) {}
 
+    public function supports(string $space): bool
+    {
+        return (
+            $space === 'xyz'
+            || in_array($space, self::SRGB_SPACES, true)
+            || in_array($space, self::D50_SPACES, true)
+            || in_array($space, self::OTHER_D65_SPACES, true)
+        );
+    }
+
     /**
      * Converts numeric channels using the reference scales of the named CSS spaces.
      *
@@ -119,7 +129,7 @@ final readonly class SpaceRouter
             return true;
         }
 
-        if (in_array($space, self::SRGB_SPACES, true) || in_array($space, self::OTHER_D65_SPACES, true)) {
+        if ($this->supports($space)) {
             return false;
         }
 

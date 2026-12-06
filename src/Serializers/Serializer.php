@@ -12,9 +12,8 @@ use Bugo\Iris\Exceptions\UnsupportedColorSpace;
 use Bugo\Iris\LiteralParser;
 use Bugo\Iris\NamedColors;
 use Bugo\Iris\Operations\ColorMixResolver;
+use Bugo\Iris\Operations\InterpolationColor;
 use Bugo\Iris\SpaceRouter;
-use Bugo\Iris\Spaces\LabColor;
-use Bugo\Iris\Spaces\LchColor;
 use Bugo\Iris\Spaces\RgbColor;
 use Closure;
 use LogicException;
@@ -22,14 +21,18 @@ use LogicException;
 use function abs;
 use function ctype_space;
 use function explode;
+use function in_array;
 use function is_numeric;
 use function ltrim;
+use function min;
 use function round;
 use function str_contains;
 use function str_ends_with;
+use function str_replace;
 use function str_starts_with;
 use function strcspn;
 use function strlen;
+use function strpos;
 use function strtolower;
 use function substr;
 use function trim;
@@ -46,7 +49,8 @@ final readonly class Serializer
         private SpaceConverter $colorSpaceConverter = new SpaceConverter(),
         private SpaceRouter $colorSpaceRouter = new SpaceRouter(),
         private LiteralParser $literalParser = new LiteralParser(),
-        private ModelConverter $colorModelConverter = new ModelConverter(),
+        // Retained for callers using the original constructor signature.
+        ModelConverter $colorModelConverter = new ModelConverter(),
     ) {}
 
     public function serialize(string $value, bool $outputHexColors): string
@@ -69,44 +73,51 @@ final readonly class Serializer
         }
 
         try {
-            $rgb = $this->convertSupportedFunctionalColorToRgb($trimmed);
+            $color = $this->parseFunctionalColor($trimmed);
+            if ($color instanceof InterpolationColor) {
+                [$first, $second, $third] = $color->channels;
+
+                [$red, $green, $blue] = $this->colorSpaceRouter->convertChannels(
+                    $color->space,
+                    'srgb',
+                    $first ?? 0.0,
+                    $second ?? 0.0,
+                    $third ?? 0.0,
+                );
+
+                return $this->encodeHex(new RgbColor($red, $green, $blue, $color->alpha ?? 0.0));
+            }
         } catch (UnsupportedColorSpace) {
             return $value;
         }
 
-        return $rgb instanceof RgbColor ? $this->encodeHex($rgb) : $value;
+        return $color === ColorParsingStatus::Invalid ? '#000' : $value;
     }
 
-    private function convertSupportedFunctionalColorToRgb(string $value): RgbColor|ColorParsingStatus|null
+    private function parseFunctionalColor(string $value): InterpolationColor|ColorParsingStatus|null
     {
-        $parsers = [
-            'rgb('       => fn(string $content): ?RgbColor => $this->parseRgbFunction($content, false),
-            'rgba('      => fn(string $content): ?RgbColor => $this->parseRgbFunction($content, true),
-            'hsl('       => fn(string $content): ?RgbColor => $this->parseHslFunction($content, false),
-            'hsla('      => fn(string $content): ?RgbColor => $this->parseHslFunction($content, true),
-            'hwb('       => $this->parseHwbFunction(...),
-            'lab('       => $this->parseLabFunction(...),
-            'lch('       => $this->parseLchFunction(...),
-            'oklab('     => $this->parseOklabFunction(...),
-            'oklch('     => $this->parseOklchFunction(...),
-            'color('     => $this->parseColorFunction(...),
-            'color-mix(' => $this->parseColorMixFunction(...),
-        ];
-
-        foreach ($parsers as $prefix => $parser) {
-            if (! str_starts_with($value, $prefix) || ! str_ends_with($value, ')')) {
-                continue;
-            }
-
-            $content = substr($value, strlen($prefix), -1);
-            if ($prefix !== 'color-mix(' && $this->hasDeferredComponents($content)) {
-                return ColorParsingStatus::Deferred;
-            }
-
-            return $parser($content) ?? new RgbColor(0.0, 0.0, 0.0);
+        $open = strpos($value, '(');
+        if ($open === false || ! str_ends_with($value, ')')) {
+            return null;
         }
 
-        return null;
+        $name  = strtolower(substr($value, 0, $open));
+        $inner = substr($value, $open + 1, -1);
+
+        if ($name !== 'color-mix' && $this->hasDeferredComponents($inner)) {
+            return ColorParsingStatus::Deferred;
+        }
+
+        $color = match ($name) {
+            'rgb', 'rgba'                  => $this->parseRgbFunction($inner, $name === 'rgba'),
+            'hsl', 'hsla', 'hwb'           => $this->parseHueColorFunction($inner, $name),
+            'lab', 'lch', 'oklab', 'oklch' => $this->parsePerceptualFunction($inner, $name),
+            'color'                        => $this->parseColorFunction($inner),
+            'color-mix'                    => $this->parseColorMixFunction($inner),
+            default                        => ColorParsingStatus::Deferred,
+        };
+
+        return $color ?? ColorParsingStatus::Invalid;
     }
 
     private function hasDeferredComponents(string $content): bool
@@ -117,9 +128,8 @@ final readonly class Serializer
         return str_contains($content, '(') || strtolower($firstToken) === 'from';
     }
 
-    private function parseRgbFunction(string $inner, bool $expectsAlpha): ?RgbColor
+    private function parseRgbFunction(string $inner, bool $expectsAlpha): ?InterpolationColor
     {
-        // Legacy syntax: uses commas (e.g., "255, 0, 0" or "255, 0, 0, 0.5")
         if (str_contains($inner, ',')) {
             $parsed = $this->parseLegacyThreeChannelFunction(
                 $inner,
@@ -135,59 +145,18 @@ final readonly class Serializer
 
             [$red, $green, $blue, $alpha] = $parsed;
 
-            return new RgbColor($red, $green, $blue, $alpha);
+            return new InterpolationColor('srgb', [$red, $green, $blue], $alpha);
         }
 
-        // Modern syntax: uses spaces with optional / alpha (e.g., "255 0 0" or "255 0 0 / 0.5")
-        if (str_contains($inner, '/')) {
-            [$parts, $alphaToken] = $this->splitSpaceSeparatedChannelsWithAlpha($inner, 3);
-
-            if ($parts === null || $alphaToken === null) {
-                return null;
-            }
-
-            $channels = $this->parseModernRgbChannels($parts);
-
-            if ($channels === null) {
-                return null;
-            }
-
-            $alpha = $this->parseNumberOrPercentage($alphaToken);
-
-            if ($alpha === null) {
-                return null;
-            }
-
-            [$red, $green, $blue] = $channels;
-
-            return new RgbColor($red, $green, $blue, $alpha);
-        }
-
-        // Modern syntax without alpha (e.g., "255 0 0" or "none 0 0")
-        $parts = $this->splitWhitespace($inner);
-
-        if (count($parts) !== 3) {
-            return null;
-        }
-
-        $channels = $this->parseModernRgbChannels($parts);
-
-        if ($channels === null) {
-            return null;
-        }
-
-        [$red, $green, $blue] = $channels;
-
-        return new RgbColor($red, $green, $blue, 1.0);
+        return $this->parseModernColor($inner, 'srgb', $this->parseRgbChannel(...));
     }
 
-    private function parseHslFunction(string $inner, bool $expectsAlpha): ?RgbColor
+    private function parseHueColorFunction(string $inner, string $name): ?InterpolationColor
     {
-        // Legacy syntax: uses commas (e.g., "210, 40%, 50%" or "210, 40%, 50%, 0.5")
-        if (str_contains($inner, ',')) {
+        if ($name !== 'hwb' && str_contains($inner, ',')) {
             $parsed = $this->parseLegacyThreeChannelFunction(
                 $inner,
-                $expectsAlpha,
+                $name === 'hsla',
                 $this->parseHue(...),
                 $this->parsePercent(...),
                 $this->parsePercent(...),
@@ -199,134 +168,154 @@ final readonly class Serializer
 
             [$hue, $saturation, $lightness, $alpha] = $parsed;
 
-            return $this->createRgbFromHsl($hue, $saturation, $lightness, $alpha);
+            return new InterpolationColor('hsl', [$hue, $saturation, $lightness], $alpha);
         }
 
-        // Modern syntax: uses spaces with optional / alpha (e.g., "210 40% 50%" or "210 40% 50% / 0.5")
-        return $this->parseSpaceSeparatedHueColorFunction($inner, true);
-    }
-
-    private function parseHwbFunction(string $inner): ?RgbColor
-    {
-        return $this->parseSpaceSeparatedHueColorFunction($inner, false);
-    }
-
-    private function parseLabFunction(string $inner): ?RgbColor
-    {
-        return $this->parseSpaceChannelFunction(
+        return $this->parseModernColor(
             $inner,
-            fn(float $l, float $a, float $b, float $alpha): RgbColor => $this->labToRgb($l, $a, $b, $alpha),
-            'lab',
+            $name === 'hwb' ? 'hwb' : 'hsl',
+            fn(string $token, int $index): ?float => $index === 0 ? $this->parseHue($token) : $this->parsePercent($token),
         );
     }
 
-    private function parseLchFunction(string $inner): ?RgbColor
+    private function parsePerceptualFunction(string $inner, string $space): ?InterpolationColor
     {
-        return $this->parseSpaceChannelFunction(
+        // Preserve the serializer's existing comma syntax for perceptual colors.
+        if (str_contains($inner, ',') && ! str_contains($inner, '/')) {
+            $inner = str_replace(',', ' ', $inner);
+        }
+
+        return $this->parseModernColor(
             $inner,
-            fn(float $l, float $c, float $h, float $alpha): RgbColor => $this->lchToRgb($l, $c, $h, $alpha),
-            'lch',
-            true,
+            $space,
+            function (string $token, int $index) use ($space): ?float {
+                if (strtolower($token) === 'none') {
+                    return null;
+                }
+
+                $channel =
+                    $index === 2 && ($space === 'lch' || $space === 'oklch')
+                        ? $this->parseHue($token)
+                        : $this->parseSpaceChannel($token, $space, $index);
+
+                return $channel ?? 0.0;
+            },
         );
     }
 
-    private function parseOklabFunction(string $inner): ?RgbColor
+    private function parseColorFunction(string $inner): ?InterpolationColor
     {
-        return $this->parseSpaceChannelFunction(
-            $inner,
-            fn(float $l, float $a, float $b, float $alpha): RgbColor => $this->oklabToRgb($l, $a, $b, $alpha),
-            'oklab',
+        $inner     = ltrim($inner);
+        $separator = strcspn($inner, " \t\r\n\f");
+
+        return $this->parseModernColor(
+            substr($inner, $separator),
+            strtolower(substr($inner, 0, $separator)),
+            $this->parseNumberOrPercentage(...),
         );
     }
 
-    private function parseOklchFunction(string $inner): ?RgbColor
+    /** @param Closure(string, int): ?float $parseChannel */
+    private function parseModernColor(string $inner, string $space, Closure $parseChannel): ?InterpolationColor
     {
-        return $this->parseSpaceChannelFunction(
-            $inner,
-            fn(float $l, float $c, float $h, float $alpha): RgbColor => $this->oklchToRgb($l, $c, $h, $alpha),
-            'oklch',
-            true,
-        );
-    }
-
-    private function parseColorFunction(string $inner): ?RgbColor
-    {
-        [$parts, $alphaToken] = $this->splitSpaceSeparatedChannelsWithAlpha($inner, 4);
+        [$parts, $alphaToken] = $this->splitSpaceSeparatedChannelsWithAlpha($inner, 3);
 
         if ($parts === null) {
             return null;
         }
 
-        $space = strtolower($parts[0]);
-        $c1    = $this->parseNumberOrPercentage($parts[1]);
-        $c2    = $this->parseNumberOrPercentage($parts[2]);
-        $c3    = $this->parseNumberOrPercentage($parts[3]);
         $alpha = $alphaToken === null ? 1.0 : $this->parseNumberOrPercentage($alphaToken);
-
-        if ($c1 === null || $c2 === null || $c3 === null || $alpha === null) {
+        if ($alpha === null && strtolower($alphaToken ?? '') !== 'none') {
             return null;
         }
 
-        $rgb = $this->colorSpaceRouter->convertToRgba($space, $c1, $c2, $c3, $alpha);
+        $channels = [null, null, null];
+        foreach ([0, 1, 2] as $index) {
+            $token   = $parts[$index];
+            $channel = $parseChannel($token, $index);
+            if ($channel === null && strtolower($token) !== 'none') {
+                return null;
+            }
 
-        return new RgbColor(
-            r: $this->colorSpaceConverter->clamp($rgb->r ?? 0.0, 1.0),
-            g: $this->colorSpaceConverter->clamp($rgb->g ?? 0.0, 1.0),
-            b: $this->colorSpaceConverter->clamp($rgb->b ?? 0.0, 1.0),
-            a: $rgb->a,
+            $channels[$index] = $channel;
+        }
+
+        return new InterpolationColor(
+            $space,
+            $channels,
+            $alpha === null ? null : $this->colorSpaceConverter->clamp($alpha, 1.0),
         );
     }
 
-    private function parseColorMixFunction(string $inner): RgbColor|ColorParsingStatus|null
+    private function parseColorMixFunction(string $inner): InterpolationColor|ColorParsingStatus|null
     {
-        $inner = trim($inner);
-
-        if (! str_starts_with($inner, 'in ')) {
+        $separator = strpos($inner, ',');
+        if ($separator === false) {
             return null;
         }
 
-        $spaceEnd = strpos($inner, ',');
-        if ($spaceEnd === false) {
+        $method = $this->splitWhitespace(strtolower(substr($inner, 0, $separator)));
+        if (($method[0] ?? null) !== 'in' || ! isset($method[1])) {
             return null;
         }
 
-        $spacePart  = substr($inner, 3, $spaceEnd - 3);
-        $space      = strtolower(trim($spacePart));
-        $colorsPart = trim(substr($inner, $spaceEnd + 1));
+        $space     = $method[1];
+        $hueMethod = $method[2] ?? 'shorter';
 
-        $lastComma = $this->findLastTopLevelCharacter($colorsPart, ',');
-        if ($lastComma === null) {
+        if (
+            count($method) !== 2
+            && (count($method) !== 4
+            || $method[3] !== 'hue'
+            || ! in_array($space, ['hsl', 'hwb', 'lch', 'oklch'], true)
+            || ! in_array($hueMethod, ['shorter', 'longer', 'increasing', 'decreasing'], true))
+        ) {
             return null;
         }
 
-        $color1Str = trim(substr($colorsPart, 0, $lastComma));
-        $color2Str = trim(substr($colorsPart, $lastComma + 1));
+        if (! $this->colorSpaceRouter->supports($space)) {
+            return str_starts_with($space, '--') ? ColorParsingStatus::Deferred : null;
+        }
 
-        [$color1, $pct1] = $this->parseColorWithPercentage($color1Str);
-        [$color2, $pct2] = $this->parseColorWithPercentage($color2Str);
+        $operands  = substr($inner, $separator + 1);
+        $separator = $this->findLastTopLevelCharacter($operands, ',');
 
-        if ($color1 === ColorParsingStatus::Deferred || $color2 === ColorParsingStatus::Deferred) {
+        if ($separator === null) {
+            return null;
+        }
+
+        $left = substr($operands, 0, $separator);
+
+        if ($this->findLastTopLevelCharacter($left, ',') !== null) {
             return ColorParsingStatus::Deferred;
         }
 
-        if ($color1 === null || $color2 === null) {
+        [$a, $leftWeight]  = $this->parseColorWithPercentage($left);
+        [$b, $rightWeight] = $this->parseColorWithPercentage(substr($operands, $separator + 1));
+
+        if ($a === ColorParsingStatus::Deferred || $b === ColorParsingStatus::Deferred) {
+            return ColorParsingStatus::Deferred;
+        }
+
+        if (! $a instanceof InterpolationColor || ! $b instanceof InterpolationColor) {
             return null;
         }
 
-        $weight = $this->calculateMixWeight($pct1, $pct2);
+        $leftWeight  ??= 1.0 - ($rightWeight ?? 0.5);
+        $rightWeight ??= 1.0 - $leftWeight;
+        $total         = $leftWeight + $rightWeight;
 
-        $resolver = new ColorMixResolver();
+        if ($total === 0.0) {
+            return ColorParsingStatus::Deferred;
+        }
 
-        return match ($space) {
-            'srgb'        => $this->mixInSrgb($resolver, $color1, $color2, $weight),
-            'srgb-linear' => $this->mixInSrgbLinear($resolver, $color1, $color2, $weight),
-            'hsl'         => $this->mixInHsl($resolver, $color1, $color2, $weight),
-            'oklab'       => $this->mixInOklab($resolver, $color1, $color2, $weight),
-            'oklch'       => $this->mixInOklch($resolver, $color1, $color2, $weight),
-            'lab'         => $this->mixInLab($resolver, $color1, $color2, $weight),
-            'lch'         => $this->mixInLch($resolver, $color1, $color2, $weight),
-            default       => null,
-        };
+        $resolver = new ColorMixResolver($this->colorSpaceConverter, $this->colorSpaceRouter);
+        $mixed    = $resolver->mixInSpace($a, $b, $space, $leftWeight / $total, $hueMethod);
+
+        return new InterpolationColor(
+            $mixed->space,
+            $mixed->channels,
+            $mixed->alpha === null ? null : $mixed->alpha * min($total, 1.0),
+        );
     }
 
     /**
@@ -386,114 +375,11 @@ final readonly class Serializer
             return null;
         }
 
-        return [$value1, $value2, $value3, $alpha];
-    }
-
-    /**
-     * @param list<string> $parts
-     * @return array{0: float, 1: float, 2: float}|null
-     */
-    private function parseModernRgbChannels(array $parts): ?array
-    {
-        if (! $this->isValidRgbToken($parts[0]) || ! $this->isValidRgbToken($parts[1]) || ! $this->isValidRgbToken($parts[2])) {
-            return null;
-        }
-
-        return [
-            $this->parseRgbChannel($parts[0]) ?? 0.0,
-            $this->parseRgbChannel($parts[1]) ?? 0.0,
-            $this->parseRgbChannel($parts[2]) ?? 0.0,
-        ];
-    }
-
-    private function createRgbFromHsl(
-        ?float $hue,
-        ?float $saturation,
-        ?float $lightness,
-        float $alpha,
-    ): RgbColor {
-        [$red, $green, $blue] = $this->colorSpaceConverter->hslToRgb(
-            $hue ?? 0.0,
-            $saturation ?? 0.0,
-            $lightness ?? 0.0,
-        );
-
-        return new RgbColor($red, $green, $blue, $alpha);
-    }
-
-    /**
-     * @param Closure(float, float, float, float): RgbColor $toRgb
-     * @param Closure(string, int): ?float $channelParser
-     */
-    private function parseThreeChannelFunction(
-        string $inner,
-        Closure $toRgb,
-        Closure $channelParser,
-        bool $parseHueForThird = false,
-    ): ?RgbColor {
-        if (str_contains($inner, '/')) {
-            [$parts, $alphaToken] = $this->splitSpaceSeparatedChannelsWithAlpha($inner, 3);
-
-            if ($parts === null || $alphaToken === null) {
-                return null;
-            }
-
-            $alpha = $this->parseNumberOrPercentage($alphaToken);
-
-            if ($alpha === null) {
-                return null;
-            }
-
-            $c1 = $channelParser($parts[0], 0) ?? 0.0;
-            $c2 = $channelParser($parts[1], 1) ?? 0.0;
-            $c3 = $parseHueForThird
-                ? $this->parseHue($parts[2]) ?? 0.0
-                : $channelParser($parts[2], 2) ?? 0.0;
-
-            return $toRgb($c1, $c2, $c3, $alpha);
-        }
-
-        $parts = $this->splitCommaSeparated($inner);
-
-        if (count($parts) !== 3) {
-            $parts = $this->splitWhitespace($inner);
-            if (count($parts) !== 3) {
-                return null;
-            }
-        }
-
-        $c1 = $channelParser($parts[0], 0) ?? 0.0;
-        $c2 = $channelParser($parts[1], 1) ?? 0.0;
-        $c3 = $parseHueForThird
-            ? $this->parseHue($parts[2]) ?? 0.0
-            : $channelParser($parts[2], 2) ?? 0.0;
-
-        return $toRgb($c1, $c2, $c3, 1.0);
-    }
-
-    /**
-     * @param Closure(float, float, float, float): RgbColor $toRgb
-     */
-    private function parseSpaceChannelFunction(
-        string $inner,
-        Closure $toRgb,
-        string $space,
-        bool $parseHueForThird = false,
-    ): ?RgbColor {
-        return $this->parseThreeChannelFunction(
-            $inner,
-            $toRgb,
-            fn(string $token, int $channelIndex): ?float => $this->parseSpaceChannel($token, $space, $channelIndex),
-            $parseHueForThird,
-        );
+        return [$value1, $value2, $value3, $this->colorSpaceConverter->clamp($alpha, 1.0)];
     }
 
     private function parseSpaceChannel(string $token, string $space, int $channelIndex): ?float
     {
-        if ($token === '' || strtolower($token) === 'none') {
-            return null;
-        }
-
         if (str_ends_with($token, '%')) {
             $number = $this->parseNumeric(substr($token, 0, -1));
 
@@ -526,31 +412,35 @@ final readonly class Serializer
         };
     }
 
-    /**
-     * @return array{0: RgbColor|ColorParsingStatus|null, 1: float|null}
-     */
-    private function parseColorWithPercentage(string $colorStr): array
+    /** @return array{InterpolationColor|ColorParsingStatus|null, ?float} */
+    private function parseColorWithPercentage(string $operand): array
     {
-        $colorStr   = trim($colorStr);
-        $percentPos = $this->findLastTopLevelCharacter($colorStr, '%');
-        $percentage = null;
-
-        if ($percentPos !== null) {
-            $numStart = $percentPos - 1;
-            while ($numStart >= 0 && (ctype_digit($colorStr[$numStart]) || $colorStr[$numStart] === '.')) {
-                $numStart--;
-            }
-
-            $numStart++;
-
-            $percentStr = substr($colorStr, $numStart, $percentPos - $numStart);
-            $percentage = is_numeric($percentStr) ? (float) $percentStr / 100.0 : null;
-            $colorStr   = trim(substr($colorStr, 0, $numStart) . substr($colorStr, $percentPos + 1));
+        $parts = $this->splitWhitespace($operand);
+        if (count($parts) === 1) {
+            return [$this->parseColorString($parts[0]), null];
         }
 
-        $color = $this->parseColorString($colorStr);
+        if (count($parts) !== 2) {
+            return [null, null];
+        }
 
-        return [$color, $percentage];
+        [$color, $weight] = $parts;
+        if (str_ends_with($color, '%')) {
+            [$color, $weight] = [$weight, $color];
+        }
+
+        if (! str_ends_with($weight, '%')) {
+            $dynamic = str_contains($weight, '(') || str_contains($color, '(');
+
+            return [$dynamic ? ColorParsingStatus::Deferred : null, null];
+        }
+
+        $percentage = $this->parseNumberOrPercentage($weight);
+        if ($percentage === null || $percentage < 0.0 || $percentage > 1.0) {
+            return [null, null];
+        }
+
+        return [$this->parseColorString($color), $percentage];
     }
 
     private function findLastTopLevelCharacter(string $value, string $delimiter): ?int
@@ -582,213 +472,20 @@ final readonly class Serializer
         return $position;
     }
 
-    private function parseColorString(string $colorStr): RgbColor|ColorParsingStatus|null
+    private function parseColorString(string $color): InterpolationColor|ColorParsingStatus|null
     {
-        $colorStr = trim($colorStr);
-
-        if (strtolower($colorStr) === 'currentcolor') {
+        $lower = strtolower($color);
+        if ($lower === 'currentcolor' || $this->isLegacyColorWithNone($lower)) {
             return ColorParsingStatus::Deferred;
         }
 
-        if (str_starts_with($colorStr, '#') || NamedColors::isNamedColor(strtolower($colorStr))) {
-            return $this->literalParser->toRgb($colorStr);
+        if (str_starts_with($color, '#') || NamedColors::isNamedColor($lower)) {
+            $rgb = $this->literalParser->toRgb($color);
+
+            return $rgb === null ? null : new InterpolationColor('srgb', [$rgb->r, $rgb->g, $rgb->b], $rgb->a);
         }
 
-        $color = $this->convertSupportedFunctionalColorToRgb($colorStr);
-        if ($color === null && str_contains($colorStr, '(') && str_ends_with($colorStr, ')')) {
-            return ColorParsingStatus::Deferred;
-        }
-
-        return $color;
-    }
-
-    private function calculateMixWeight(?float $pct1, ?float $pct2): float
-    {
-        if ($pct1 !== null && $pct2 !== null) {
-            $total = $pct1 + $pct2;
-            if ($total > 0.0) {
-                return $pct1 / $total;
-            }
-
-            return 0.5;
-        }
-
-        if ($pct1 !== null) {
-            return $pct1;
-        }
-
-        if ($pct2 !== null) {
-            return 1.0 - $pct2;
-        }
-
-        return 0.5;
-    }
-
-    private function mixInSrgb(
-        ColorMixResolver $resolver,
-        RgbColor $color1,
-        RgbColor $color2,
-        float $weight,
-    ): RgbColor {
-        return $resolver->mixSrgb($color1, $color2, $weight, premultiplied: true);
-    }
-
-    private function mixInSrgbLinear(
-        ColorMixResolver $resolver,
-        RgbColor $color1,
-        RgbColor $color2,
-        float $weight,
-    ): RgbColor {
-        $mixed = $resolver->mixSrgb(
-            $this->toLinearSrgb($color1),
-            $this->toLinearSrgb($color2),
-            $weight,
-            premultiplied: true,
-        );
-
-        return $this->colorSpaceConverter->linSrgbChannelsToRgb(
-            $mixed->rValue(),
-            $mixed->gValue(),
-            $mixed->bValue(),
-            $mixed->a,
-        );
-    }
-
-    private function toLinearSrgb(RgbColor $rgb): RgbColor
-    {
-        return new RgbColor(
-            r: $this->colorSpaceConverter->linSrgb($rgb->r),
-            g: $this->colorSpaceConverter->linSrgb($rgb->g),
-            b: $this->colorSpaceConverter->linSrgb($rgb->b),
-            a: $rgb->a,
-        );
-    }
-
-    private function mixInHsl(
-        ColorMixResolver $resolver,
-        RgbColor $color1,
-        RgbColor $color2,
-        float $weight,
-    ): RgbColor {
-        $hsl1 = $this->colorModelConverter->rgbToHslColor($color1);
-        $hsl2 = $this->colorModelConverter->rgbToHslColor($color2);
-
-        $mixed = $resolver->mixHsl($hsl1, $hsl2, $weight, premultiplied: true);
-
-        return $this->colorModelConverter->hslToRgbColor($mixed);
-    }
-
-    private function mixInOklab(
-        ColorMixResolver $resolver,
-        RgbColor $color1,
-        RgbColor $color2,
-        float $weight,
-    ): RgbColor {
-        $mixed = $resolver->mixOklab(
-            $this->colorSpaceConverter->rgbToOklab($color1),
-            $this->colorSpaceConverter->rgbToOklab($color2),
-            $weight,
-            premultiplied: true,
-        );
-
-        return $this->colorSpaceConverter->oklabToRgb($mixed);
-    }
-
-    private function mixInOklch(
-        ColorMixResolver $resolver,
-        RgbColor $color1,
-        RgbColor $color2,
-        float $weight,
-    ): RgbColor {
-        $mixed = $resolver->mixOklch(
-            $this->colorSpaceConverter->rgbToOklch($color1),
-            $this->colorSpaceConverter->rgbToOklch($color2),
-            $weight,
-            premultiplied: true,
-        );
-
-        return $this->colorSpaceConverter->oklchToRgb($mixed);
-    }
-
-    private function mixInLab(
-        ColorMixResolver $resolver,
-        RgbColor $color1,
-        RgbColor $color2,
-        float $weight,
-    ): RgbColor {
-        $mixed = $resolver->mixLab(
-            $this->rgbToLab($color1),
-            $this->rgbToLab($color2),
-            $weight,
-            premultiplied: true,
-        );
-
-        return $this->labToRgb($mixed->lValue(), $mixed->aValue(), $mixed->bValue(), $mixed->alpha);
-    }
-
-    private function mixInLch(
-        ColorMixResolver $resolver,
-        RgbColor $color1,
-        RgbColor $color2,
-        float $weight,
-    ): RgbColor {
-        $mixed = $resolver->mixLch(
-            $this->rgbToLch($color1),
-            $this->rgbToLch($color2),
-            $weight,
-            premultiplied: true,
-        );
-
-        return $this->lchToRgb($mixed->l ?? 0.0, $mixed->c ?? 0.0, $mixed->h ?? 0.0, $mixed->alpha);
-    }
-
-    private function rgbToLab(RgbColor $rgb): LabColor
-    {
-        $xyz = $this->colorSpaceConverter->rgbToXyzD50($rgb);
-
-        [$l, $a, $b] = $this->colorSpaceConverter->xyzD50ToLabChannels($xyz);
-
-        return new LabColor(l: $l, a: $a, b: $b, alpha: $rgb->a);
-    }
-
-    private function rgbToLch(RgbColor $rgb): LchColor
-    {
-        $xyz = $this->colorSpaceConverter->rgbToXyzD50($rgb);
-        $lch = $this->colorSpaceConverter->xyzD50ToLch($xyz);
-
-        return new LchColor(l: $lch->l, c: $lch->c, h: $lch->h, alpha: $rgb->a);
-    }
-
-    private function parseSpaceSeparatedHueColorFunction(string $inner, bool $isHsl): ?RgbColor
-    {
-        [$parts, $alphaToken] = $this->splitSpaceSeparatedChannelsWithAlpha($inner, 3);
-
-        if ($parts === null) {
-            return null;
-        }
-
-        $hue           = $this->parseHue($parts[0]) ?? 0.0;
-        $firstPercent  = $this->parsePercent($parts[1]);
-        $secondPercent = $this->parsePercent($parts[2]);
-
-        if ($alphaToken !== null) {
-            $alpha = $this->parseNumberOrPercentage($alphaToken);
-            if ($alpha === null) {
-                return null;
-            }
-        } else {
-            $alpha = 1.0;
-        }
-
-        if ($firstPercent === null || $secondPercent === null) {
-            return null;
-        }
-
-        [$red, $green, $blue] = $isHsl
-            ? $this->colorSpaceConverter->hslToRgb($hue, $firstPercent, $secondPercent)
-            : $this->colorSpaceConverter->hwbToRgb($hue, $firstPercent, $secondPercent);
-
-        return new RgbColor($red, $green, $blue, $alpha);
+        return $this->parseFunctionalColor($color);
     }
 
     private function isLegacyColorWithNone(string $value): bool
@@ -865,12 +562,19 @@ final readonly class Serializer
     {
         $items   = [];
         $current = '';
+        $depth   = 0;
         $length  = strlen($value);
 
         for ($i = 0; $i < $length; $i++) {
             $char = $value[$i];
 
-            if (ctype_space($char)) {
+            $depth += match ($char) {
+                '('     => 1,
+                ')'     => -1,
+                default => 0,
+            };
+
+            if ($depth === 0 && ctype_space($char)) {
                 if ($current !== '') {
                     $items[] = $current;
                     $current = '';
@@ -916,7 +620,7 @@ final readonly class Serializer
                 return null;
             }
 
-            return $number / 100.0;
+            return $this->colorSpaceConverter->clamp($number / 100.0, 1.0);
         }
 
         $number = $this->parseNumeric($token);
@@ -925,53 +629,18 @@ final readonly class Serializer
             return null;
         }
 
-        return $number / 255.0;
-    }
-
-    private function isValidRgbToken(string $token): bool
-    {
-        $lower = strtolower($token);
-
-        if ($lower === 'none') {
-            return true;
-        }
-
-        if (str_ends_with($lower, '%')) {
-            $num = substr($lower, 0, -1);
-
-            return $num !== '' && is_numeric($num);
-        }
-
-        return $token !== '' && is_numeric($token);
+        return $this->colorSpaceConverter->clamp($number / 255.0, 1.0);
     }
 
     private function parsePercent(string $token): ?float
     {
-        if (strtolower($token) === 'none') {
-            return 0.0;
-        }
-
-        if (! str_ends_with($token, '%')) {
-            return null;
-        }
-
-        $number = $this->parseNumeric(substr($token, 0, -1));
-
-        if ($number === null) {
-            return null;
-        }
-
-        return $number / 100.0;
+        return str_ends_with($token, '%') ? $this->parseNumeric(substr($token, 0, -1)) : null;
     }
 
     private function parseNumberOrPercentage(string $token): ?float
     {
         if ($token === '') {
             return null;
-        }
-
-        if (strtolower($token) === 'none') {
-            return 0.0;
         }
 
         if (str_ends_with($token, '%')) {
@@ -1057,49 +726,5 @@ final readonly class Serializer
         }
 
         return (int) round($value);
-    }
-
-    private function labToRgb(float $l, float $a, float $b, float $alpha): RgbColor
-    {
-        $rgb = $this->colorSpaceConverter->labChannelsToRgb($l, $a, $b, 1.0);
-
-        return new RgbColor(
-            r: $this->colorSpaceConverter->clamp($rgb->rValue(), 1.0),
-            g: $this->colorSpaceConverter->clamp($rgb->gValue(), 1.0),
-            b: $this->colorSpaceConverter->clamp($rgb->bValue(), 1.0),
-            a: $alpha,
-        );
-    }
-
-    private function lchToRgb(float $l, float $c, float $h, float $alpha): RgbColor
-    {
-        $hueRad = ($h * M_PI) / 180.0;
-
-        $a = $c * cos($hueRad);
-        $b = $c * sin($hueRad);
-
-        return $this->labToRgb($l, $a, $b, $alpha);
-    }
-
-    private function oklabToRgb(float $l, float $a, float $b, float $alpha): RgbColor
-    {
-        $rgb = $this->colorSpaceConverter->oklabChannelsToRgb($l, $a, $b, 1.0);
-
-        return new RgbColor(
-            r: $this->colorSpaceConverter->clamp($rgb->rValue(), 1.0),
-            g: $this->colorSpaceConverter->clamp($rgb->gValue(), 1.0),
-            b: $this->colorSpaceConverter->clamp($rgb->bValue(), 1.0),
-            a: $alpha,
-        );
-    }
-
-    private function oklchToRgb(float $l, float $c, float $h, float $alpha): RgbColor
-    {
-        $hueRad = ($h * M_PI) / 180.0;
-
-        $a = $c * cos($hueRad);
-        $b = $c * sin($hueRad);
-
-        return $this->oklabToRgb($l, $a, $b, $alpha);
     }
 }

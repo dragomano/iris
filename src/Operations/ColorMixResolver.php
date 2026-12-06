@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Bugo\Iris\Operations;
 
 use Bugo\Iris\Converters\SpaceConverter;
+use Bugo\Iris\SpaceRouter;
 use Bugo\Iris\Spaces\HslColor;
 use Bugo\Iris\Spaces\LabColor;
 use Bugo\Iris\Spaces\LchColor;
@@ -13,11 +14,45 @@ use Bugo\Iris\Spaces\OklchColor;
 use Bugo\Iris\Spaces\RgbColor;
 use Closure;
 
+use function array_search;
 use function fmod;
+use function in_array;
+use function max;
+use function min;
 
 final readonly class ColorMixResolver
 {
-    public function __construct(private SpaceConverter $converter = new SpaceConverter()) {}
+    public function __construct(
+        private SpaceConverter $converter = new SpaceConverter(),
+        private SpaceRouter $router = new SpaceRouter(),
+    ) {}
+
+    /** $weight is the normalized share of the first color. */
+    public function mixInSpace(
+        InterpolationColor $a,
+        InterpolationColor $b,
+        string $space,
+        float $weight,
+        string $hueMethod = 'shorter',
+    ): InterpolationColor {
+        $space    = $space === 'xyz' ? 'xyz-d65' : $space;
+        $left     = $this->channelsInSpace($a, $space);
+        $right    = $this->channelsInSpace($b, $space);
+        $alphaA   = $a->alpha ?? $b->alpha ?? 1.0;
+        $alphaB   = $b->alpha ?? $alphaA;
+        $alpha    = $this->converter->mixChannel($alphaA, $alphaB, $weight);
+        $channel  = $this->channelMixer($alphaA, $alphaB, $weight, $alpha, true);
+        $hueIndex = $this->hueIndex($space);
+
+        $result = [0 => null, 1 => null, 2 => null];
+        foreach ($result as $index => $_) {
+            $result[$index] = $index === $hueIndex
+                ? $this->interpolateCssHue($left[$index], $right[$index], $weight, $hueMethod)
+                : $channel($left[$index] ?? $right[$index], $right[$index] ?? $left[$index]);
+        }
+
+        return new InterpolationColor($space, $result, $a->alpha === null && $b->alpha === null ? null : $alpha);
+    }
 
     public function mixSrgb(RgbColor $a, RgbColor $b, float $weight, bool $premultiplied = false): RgbColor
     {
@@ -110,6 +145,114 @@ final readonly class ColorMixResolver
             h: $this->hue($a->h, $b->h, $weight, $hueMethod),
             alpha: $alpha,
         );
+    }
+
+    /** @return array{?float, ?float, ?float} */
+    private function channelsInSpace(InterpolationColor $color, string $space): array
+    {
+        $source = $color->space === 'xyz' ? 'xyz-d65' : $color->space;
+        if ($source === $space) {
+            return $color->channels;
+        }
+
+        [$first, $second, $third] = $color->channels;
+
+        $channels = $this->router->convertChannels($source, $space, $first ?? 0.0, $second ?? 0.0, $third ?? 0.0);
+
+        $this->markPowerlessHue($space, $channels);
+
+        $sourceRoles = $this->componentRoles($source);
+        $targetRoles = $this->componentRoles($space);
+
+        // Components left after matching individual analogues form one analogous set.
+        $carrySet = true;
+        foreach ($sourceRoles as $index => $role) {
+            if (in_array($role, $targetRoles, true) || $color->channels[$index] === null) {
+                continue;
+            }
+
+            $carrySet = false;
+
+            break;
+        }
+
+        foreach ($targetRoles as $index => $role) {
+            $sourceIndex = array_search($role, $sourceRoles, true);
+            if ($sourceIndex === false ? $carrySet : $color->channels[$sourceIndex] === null) {
+                $channels[$index] = null;
+            }
+        }
+
+        return $channels;
+    }
+
+    /** @return array{string, string, string} */
+    private function componentRoles(string $space): array
+    {
+        return match ($space) {
+            'hsl'          => ['hue', 'colorfulness', 'lightness'],
+            'hwb'          => ['hue', 'whiteness', 'blackness'],
+            'lab', 'oklab' => ['lightness', 'a', 'b'],
+            'lch', 'oklch' => ['lightness', 'colorfulness', 'hue'],
+            default        => ['red', 'green', 'blue'],
+        };
+    }
+
+    /** @param array{?float, ?float, ?float} $channels */
+    private function markPowerlessHue(string $space, array &$channels): void
+    {
+        $epsilon = match ($space) {
+            'hsl'   => 0.001,
+            'lch'   => 0.0015,
+            'oklch' => 0.000004,
+            default => null,
+        };
+
+        if ($space === 'hwb' && ($channels[1] ?? 0.0) + ($channels[2] ?? 0.0) >= 99.999) {
+            $channels[0] = null;
+            $channels[2] = max($channels[2] ?? 0.0, 100.0 - ($channels[1] ?? 0.0));
+        } elseif ($epsilon !== null && $channels[1] !== null && $channels[1] <= $epsilon) {
+            $channels[$space === 'hsl' ? 0 : 2] = null;
+
+            $channels[1] = min($channels[1], 0.0);
+        }
+    }
+
+    private function hueIndex(string $space): ?int
+    {
+        return match ($space) {
+            'hsl', 'hwb'   => 0,
+            'lch', 'oklch' => 2,
+            default        => null,
+        };
+    }
+
+    private function interpolateCssHue(?float $left, ?float $right, float $weight, string $method): ?float
+    {
+        if ($left === null && $right === null) {
+            return null;
+        }
+
+        $left  = $this->normalizeHue($left ?? $right ?? 0.0);
+        $right = $this->normalizeHue($right ?? $left);
+        $delta = $right - $left;
+
+        $adjustment = match ($method) {
+            'longer' => match (true) {
+                $delta > 0.0 && $delta < 180.0 => -360.0,
+                $delta > -180.0 && $delta <= 0.0 => 360.0,
+                default => 0.0,
+            },
+            'increasing' => $delta < 0.0 ? 360.0 : 0.0,
+            'decreasing' => $delta > 0.0 ? -360.0 : 0.0,
+            default => match (true) {
+                $delta > 180.0 => -360.0,
+                $delta < -180.0 => 360.0,
+                default => 0.0,
+            },
+        };
+
+        return $this->normalizeHue($left + ((1.0 - $weight) * ($delta + $adjustment)));
     }
 
     /**

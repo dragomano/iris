@@ -462,6 +462,61 @@ describe('Serializer', function (): void {
             expect($this->serializer->serialize('color-mix(in oklch, #ff0000, #0000ff 50%)', true))
                 ->toBe('#ba00c2');
         });
+
+        it('serializes the selected hue arc', function (string $method, string $hex): void {
+            $css = 'color-mix(in hsl ' . $method . ' hue, hsl(350 100% 50%) 75%, hsl(10 100% 50%) 25%)';
+
+            expect($this->serializer->serialize($css, true))->toBe($hex);
+        })->with([
+            ['shorter', '#ff0015'],
+            ['longer', '#6a00ff'],
+            ['increasing', '#ff0015'],
+            ['decreasing', '#6a00ff'],
+        ]);
+
+        it('mixes from native channels before converting to hex', function (string $css, string $hex): void {
+            expect($this->serializer->serialize($css, true))->toBe($hex);
+        })->with([
+            ['color-mix(in hsl longer hue, red, blue)', '#0f0'],
+            ['color-mix(in hsl, hsl(none 100% 50%), hsl(120 100% 50%))', '#0f0'],
+            ['color-mix(in hsl, gray, blue)', '#4040bf'],
+            ['color-mix(in srgb, color(display-p3 1 0 0), color(srgb .4 .4 .4))', '#be1620'],
+            ['color-mix(in srgb, color-mix(in display-p3, color(display-p3 1 0 0), color(display-p3 1 0 0)), color(srgb .4 .4 .4))', '#be1620'],
+            ['color-mix(in srgb, 20% red, blue 20%)', '#80008066'],
+            ['color-mix(in srgb, red 75%, blue 75%)', '#800080'],
+            ['color-mix(in srgb, rgb(255 0 0 / none), rgb(0 0 255 / .25))', '#80008040'],
+            ['color-mix(in srgb, transparent, red)', '#ff000080'],
+            ['color-mix(in srgb, rgb(none 0 0 / 0), rgb(255 0 0 / 0))', '#0000'],
+            ['color-mix(in srgb, rgb(none 0 0), red)', '#f00'],
+            ['color-mix(in srgb, color-mix(in srgb, rgb(255 0 0 / none), rgb(0 0 255 / none)), rgb(0 255 0 / .5))', '#40804080'],
+        ]);
+
+        it('preserves a nested mix whose weights cannot be resolved', function (): void {
+            $css = 'color-mix(in srgb, color-mix(in srgb, red 0%, blue 0%), lime)';
+
+            expect($this->serializer->serialize($css, true))->toBe($css)
+                ->and($this->serializer->serialize('color-mix(in srgb, red calc(10% + 20%), blue)', true))
+                ->toBe('color-mix(in srgb, red calc(10% + 20%), blue)');
+        });
+
+        it('preserves mix forms that are deferred to CSS', function (string $css): void {
+            expect($this->serializer->serialize($css, true))->toBe($css);
+        })->with([
+            'color-mix(in srgb, red, blue, lime)',
+            'color-mix(in --profile, red, blue)',
+            'color-mix(in srgb, calc(10% + 20%) red, blue)',
+        ]);
+
+        it('rejects invalid hue methods and operands', function (string $css): void {
+            expect($this->serializer->serialize($css, true))->toBe('#000');
+        })->with([
+            'color-mix(in srgb longer hue, red, blue)',
+            'color-mix(in hsl other hue, red, blue)',
+            'color-mix(in srgb, red 20%, )',
+            'color-mix(in srgb, red -20%, blue)',
+            'color-mix(in srgb, red 120%, blue)',
+            'color-mix(in srgb, #f, blue)',
+        ]);
     });
 
     describe('serialize() - error handling', function (): void {
@@ -617,7 +672,7 @@ describe('Serializer', function (): void {
 
         it('handles color-mix with oklch and hex', function (): void {
             expect($this->serializer->serialize('color-mix(in oklch, oklch(50% 0.2 180), #ff0000)', true))
-                ->toBe('#967b00');
+                ->toBe('#8e7600');
         });
 
         it('handles color-mix with lab and oklab', function (): void {
@@ -1173,9 +1228,10 @@ describe('Serializer', function (): void {
             expect($this->serializer->serialize('oklab(50% 100% -50% / 0.5)', true))->toBe('#d900c780');
         });
 
-        // calculateMixWeight: both percentages sum to 0 → returns 0.5
-        it('color-mix with both 0% percentages returns a result', function (): void {
-            expect($this->serializer->serialize('color-mix(in srgb, red 0%, blue 0%)', true))->toBe('#800080');
+        it('preserves color-mix when both weights are zero', function (): void {
+            $css = 'color-mix(in srgb, red 0%, blue 0%)';
+
+            expect($this->serializer->serialize($css, true))->toBe($css);
         });
 
         // parseColorFunction: invalid alpha → null → recognized function → black

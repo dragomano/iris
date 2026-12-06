@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Bugo\Iris\Operations\ColorMixResolver;
+use Bugo\Iris\Operations\InterpolationColor;
 use Bugo\Iris\Spaces\HslColor;
 use Bugo\Iris\Spaces\LabColor;
 use Bugo\Iris\Spaces\LchColor;
@@ -13,6 +14,48 @@ use Bugo\Iris\Spaces\RgbColor;
 describe('ColorMixResolver', function (): void {
     beforeEach(function (): void {
         $this->resolver = new ColorMixResolver();
+    });
+
+    describe('mixInSpace', function (): void {
+        it('premultiplies native display p3 channels', function (): void {
+            $a     = new InterpolationColor('display-p3', [1.0, 0.0, 0.0], 0.3);
+            $b     = new InterpolationColor('display-p3', [0.0, 1.0, 0.0], 0.9);
+            $mixed = $this->resolver->mixInSpace($a, $b, 'display-p3', 0.25);
+
+            expect($mixed->space)->toBe('display-p3')
+                ->and($mixed->channels[0])->toBeCloseTo(0.1, 1e-12)
+                ->and($mixed->channels[1])->toBeCloseTo(0.9, 1e-12)
+                ->and($mixed->channels[2])->toBeCloseTo(0.0, 1e-12)
+                ->and($mixed->alpha)->toBeCloseTo(0.75, 1e-12);
+        });
+
+        it('carries an analogous missing set and alpha across conversion', function (): void {
+            $a     = new InterpolationColor('lab', [50.0, null, null], null);
+            $b     = new InterpolationColor('lch', [70.0, 40.0, 120.0], 0.5);
+            $mixed = $this->resolver->mixInSpace($a, $b, 'lch', 0.5);
+
+            expect($mixed->channels)->toBe([60.0, 40.0, 120.0])
+                ->and($mixed->alpha)->toBe(0.5);
+        });
+
+        it('carries a missing hue when converting gray to hwb', function (): void {
+            $a     = new InterpolationColor('srgb', [0.5, 0.5, 0.5]);
+            $b     = new InterpolationColor('hwb', [120.0, 0.0, 0.0]);
+            $mixed = $this->resolver->mixInSpace($a, $b, 'hwb', 0.5);
+
+            expect($mixed->channels)->toBe([120.0, 25.0, 25.0]);
+        });
+
+        it('preserves the direction of a half turn and of a full turn', function (float $end, string $method, float $hue): void {
+            $a     = new InterpolationColor('hsl', [0.0, 100.0, 50.0]);
+            $b     = new InterpolationColor('hsl', [$end, 100.0, 50.0]);
+            $mixed = $this->resolver->mixInSpace($a, $b, 'hsl', 0.75, $method);
+
+            expect($mixed->channels[0])->toBeCloseTo($hue, 1e-12);
+        })->with([
+            [180.0, 'shorter', 45.0],
+            [0.0, 'longer', 90.0],
+        ]);
     });
 
     describe('mixSrgb', function (): void {
