@@ -298,9 +298,11 @@ echo $serializer->toCss($oklab); // 'oklab(50% 0.1 -0.05)'
 echo $serializer->toCss($xyz);   // 'color(xyz-d65 0.9505 1 1.089)'
 ```
 
-If you specifically need hex from an `RgbColor`, call `CssSerializer::toHex()` or `LiteralSerializer`.
-Both read the same normalized channels; `LiteralSerializer` additionally prefers a CSS named color when one
-matches exactly.
+CSS function output preserves `none` and fractional alpha. For example, `new HslColor(30, null, 50, 0.003)` produces `hsl(30 none 50% / 0.003)`. `rgb()` uses byte-rounded RGB channels.
+
+- `CssSerializer::toHex()` emits `#rrggbb` or `#rrggbbaa` based on the rounded alpha byte.
+- `LiteralSerializer` prefers a matching name for colors with alpha within `0.00001` of full opacity, otherwise it emits full-length hex. Translucent colors outside this tolerance include the alpha byte.
+- `Serializer` shortens hex to `#rgb` or `#rgba` when possible, including after opt-in conversion from a CSS function.
 
 ### Model conversion
 

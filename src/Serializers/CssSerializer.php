@@ -58,127 +58,111 @@ final readonly class CssSerializer
         $g = $color->g === null ? 'none' : (string) $this->toByte($color->g);
         $b = $color->b === null ? 'none' : (string) $this->toByte($color->b);
 
-        if ($color->a < 1.0) {
-            return sprintf('rgb(%s %s %s / %.2f)', $r, $g, $b, $color->a);
-        }
-
-        return sprintf('rgb(%s %s %s)', $r, $g, $b);
+        return $this->serializeFunction('rgb', [$r, $g, $b], $color->a);
     }
 
     private function serializeHsl(HslColor $color): string
     {
         $h = $color->h === null ? 'none' : (string) $color->h;
-        $s = $color->s === null ? 'none' : (string) $color->s;
-        $l = $color->l === null ? 'none' : (string) $color->l;
+        $s = $this->formatPercentage($color->s);
+        $l = $this->formatPercentage($color->l);
 
-        if ($color->a < 1.0) {
-            return sprintf('hsl(%s %s%% %s%% / %.2f)', $h, $s, $l, $color->a);
-        }
-
-        return sprintf('hsl(%s %s%% %s%%)', $h, $s, $l);
+        return $this->serializeFunction('hsl', [$h, $s, $l], $color->a);
     }
 
     private function serializeHwb(HwbColor $color): string
     {
         $h = $color->h === null ? 'none' : (string) $color->h;
-        $w = $color->w === null ? 'none' : (string) $color->w;
-        $b = $color->b === null ? 'none' : (string) $color->b;
+        $w = $this->formatPercentage($color->w);
+        $b = $this->formatPercentage($color->b);
 
-        if ($color->a < 1.0) {
-            return sprintf('hwb(%s %s%% %s%% / %.2f)', $h, $w, $b, $color->a);
-        }
-
-        return sprintf('hwb(%s %s%% %s%%)', $h, $w, $b);
+        return $this->serializeFunction('hwb', [$h, $w, $b], $color->a);
     }
 
     private function serializeLab(LabColor $color): string
     {
-        $l = $color->l === null ? 'none' : (string) $color->l . '%';
+        $l = $this->formatPercentage($color->l);
         $a = $color->a === null ? 'none' : (string) $color->a;
         $b = $color->b === null ? 'none' : (string) $color->b;
 
-        if ($color->alpha < 1.0) {
-            return sprintf('lab(%s %s %s / %.2f)', $l, $a, $b, $color->alpha);
-        }
-
-        return sprintf('lab(%s %s %s)', $l, $a, $b);
+        return $this->serializeFunction('lab', [$l, $a, $b], $color->alpha);
     }
 
     private function serializeLch(LchColor $color): string
     {
-        $l = $color->l === null ? 'none' : (string) $color->l . '%';
+        $l = $this->formatPercentage($color->l);
         $c = $color->c === null ? 'none' : (string) $color->c;
         $h = $color->h === null ? 'none' : (string) $color->h;
 
-        if ($color->alpha < 1.0) {
-            return sprintf('lch(%s %s %s / %.2f)', $l, $c, $h, $color->alpha);
-        }
-
-        return sprintf('lch(%s %s %s)', $l, $c, $h);
+        return $this->serializeFunction('lch', [$l, $c, $h], $color->alpha);
     }
 
     private function serializeOklab(OklabColor $color): string
     {
-        $l = $color->l === null ? 'none' : (string) $color->l . '%';
+        $l = $this->formatPercentage($color->l);
         $a = $color->a === null ? 'none' : (string) $color->a;
         $b = $color->b === null ? 'none' : (string) $color->b;
 
-        if ($color->alpha < 1.0) {
-            return sprintf('oklab(%s %s %s / %.2f)', $l, $a, $b, $color->alpha);
-        }
-
-        return sprintf('oklab(%s %s %s)', $l, $a, $b);
+        return $this->serializeFunction('oklab', [$l, $a, $b], $color->alpha);
     }
 
     private function serializeOklch(OklchColor $color): string
     {
-        $l = $color->l === null ? 'none' : (string) $color->l . '%';
+        $l = $this->formatPercentage($color->l);
         $c = $color->c === null ? 'none' : (string) $color->c;
         $h = $color->h === null ? 'none' : (string) $color->h;
 
-        if ($color->a < 1.0) {
-            return sprintf('oklch(%s %s %s / %.2f)', $l, $c, $h, $color->a);
-        }
-
-        return sprintf('oklch(%s %s %s)', $l, $c, $h);
+        return $this->serializeFunction('oklch', [$l, $c, $h], $color->a);
     }
 
     private function serializeXyz(XyzColor $color): string
     {
-        $x   = $color->x === null ? 'none' : (string) $color->x;
-        $y   = $color->y === null ? 'none' : (string) $color->y;
-        $z   = $color->z === null ? 'none' : (string) $color->z;
-        $css = sprintf('color(%s %s %s %s', $color->getSpace(), $x, $y, $z);
+        $x = $color->x === null ? 'none' : (string) $color->x;
+        $y = $color->y === null ? 'none' : (string) $color->y;
+        $z = $color->z === null ? 'none' : (string) $color->z;
 
-        if ($color->alpha === null) {
-            return $css . ' / none)';
-        }
-
-        if ($color->alpha >= 1.0) {
-            return $css . ')';
-        }
-
-        $alpha = round($color->alpha, 2) === $color->alpha ? sprintf('%.2F', $color->alpha) : (string) $color->alpha;
-
-        return $css . ' / ' . $alpha . ')';
+        return $this->serializeFunction('color', [$color->getSpace(), $x, $y, $z], $color->alpha);
     }
 
     private function serializeUnknown(ColorValueInterface $color): string
     {
-        $channels = $color->getChannels();
-        $space    = $color->getSpace();
-        $alpha    = $color->getAlpha();
-
-        $channelStrs = [];
-        foreach ($channels as $channel) {
-            $channelStrs[] = $channel === null ? 'none' : (string) $channel;
+        $parts = [$color->getSpace()];
+        foreach ($color->getChannels() as $channel) {
+            $parts[] = $channel === null ? 'none' : (string) $channel;
         }
 
-        $channelList = implode(' ', $channelStrs);
+        return $this->serializeFunction('color', $parts, $color->getAlpha());
+    }
 
-        return $alpha < 1.0
-            ? sprintf('color(%s %s / %.2f)', $space, $channelList, $alpha)
-            : sprintf('color(%s %s)', $space, $channelList);
+    /** @param list<string> $parts */
+    private function serializeFunction(string $name, array $parts, ?float $alpha): string
+    {
+        $channels = implode(' ', $parts);
+        if ($alpha === null) {
+            return sprintf('%s(%s / none)', $name, $channels);
+        }
+
+        if ($alpha < 1.0) {
+            return sprintf('%s(%s / %s)', $name, $channels, $this->formatAlpha($alpha));
+        }
+
+        return sprintf('%s(%s)', $name, $channels);
+    }
+
+    private function formatPercentage(?float $channel): string
+    {
+        return $channel === null ? 'none' : (string) $channel . '%';
+    }
+
+    private function formatAlpha(float $alpha): string
+    {
+        if (round($alpha, 2) === $alpha) {
+            return sprintf('%.2F', $alpha);
+        }
+
+        $short = (string) $alpha;
+
+        return (float) $short === $alpha ? $short : sprintf('%.17h', $alpha);
     }
 
     private function toByte(float $value): int

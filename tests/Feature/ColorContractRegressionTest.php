@@ -11,6 +11,7 @@ use Bugo\Iris\Serializers\LiteralSerializer;
 use Bugo\Iris\Serializers\Serializer;
 use Bugo\Iris\SpaceRouter;
 use Bugo\Iris\Spaces\HslColor;
+use Bugo\Iris\Spaces\HwbColor;
 use Bugo\Iris\Spaces\OklabColor;
 use Bugo\Iris\Spaces\OklchColor;
 use Bugo\Iris\Spaces\RgbColor;
@@ -444,6 +445,39 @@ describe('CSS Color 4 contract regressions', function (): void {
     });
 
     describe('CssSerializer output is readable by Serializer', function (): void {
+        it('reparses missing percentage channels and converts alpha at byte precision', function (
+            HslColor|HwbColor $color,
+            string $expected,
+        ): void {
+            $css = $this->cssSerializer->toCss($color);
+
+            expect($this->serializer->serialize($css, true))->toBe($expected);
+        })->with([
+            'HSL without saturation' => [new HslColor(30.0, null, 50.0, 0.003), '#80808001'],
+            'HSL without lightness' => [new HslColor(30.0, 100.0, null, 0.998), '#000000fe'],
+            'HWB without whiteness' => [new HwbColor(0.0, null, 0.0, 0.003), '#ff000001'],
+            'HWB without blackness' => [new HwbColor(0.0, 0.0, null, 0.998), '#ff0000fe'],
+        ]);
+
+        it('preserves the hex and named-color policies across serializers', function (
+            float $alpha,
+            string $typedHex,
+            string $literal,
+            string $shortHex,
+        ): void {
+            $rgb = new RgbColor(1.0, 0.0, 0.0, $alpha);
+
+            expect($this->cssSerializer->toCss($rgb, useHex: true))->toBe($typedHex)
+                ->and($this->literalSerializer->serialize($rgb))->toBe($literal)
+                ->and($this->serializer->serialize($this->cssSerializer->toCss($rgb), true))->toBe($shortHex);
+        })->with([
+            [1.0, '#ff0000', 'red', '#f00'],
+            [0.4, '#ff000066', '#ff000066', '#f006'],
+            [0.998, '#ff0000fe', '#ff0000fe', '#ff0000fe'],
+            [0.999, '#ff0000', '#ff0000ff', '#f00'],
+            [0.999999, '#ff0000', 'red', '#f00'],
+        ]);
+
         it('closes the loop for every modern color space', function (): void {
             $source = $this->parser->toRgb('#ff8000');
 
