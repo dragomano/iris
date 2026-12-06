@@ -5,72 +5,154 @@ declare(strict_types=1);
 namespace Bugo\Iris\Operations;
 
 use Bugo\Iris\Converters\SpaceConverter;
+use Bugo\Iris\Exceptions\InvalidColorChannel;
+use Bugo\Iris\Exceptions\UnsupportedColorSpace;
+use Bugo\Iris\SpaceRouter;
 use Bugo\Iris\Spaces\OklchColor;
-use Bugo\Iris\Spaces\RgbColor;
+
+use function is_finite;
+use function max;
+use function sqrt;
 
 final readonly class GamutMapper
 {
-    public function __construct(private SpaceConverter $converter = new SpaceConverter()) {}
+    private const LOCAL_MINDE_JND = 0.02;
 
-    public function clip(OklchColor $oklch): OklchColor
+    private const LOCAL_MINDE_EPSILON = 0.0001;
+
+    private const RGB_EPSILON = 1e-12;
+
+    private SpaceRouter $router;
+
+    public function __construct(private SpaceConverter $converter = new SpaceConverter())
     {
-        return $this->converter->rgbToOklch($this->clipRgb($this->converter->oklchToRgb($oklch)));
+        $this->router = new SpaceRouter($converter);
     }
 
-    public function localMinde(OklchColor $oklch): OklchColor
+    public function clip(OklchColor $oklch, string $target = 'srgb'): OklchColor
     {
-        $minChroma = 0.0;
-        $maxChroma = $oklch->c ?? 0.0;
+        $channels = $this->router->convertChannels('oklch', $target, ...$this->oklchCoordinates($oklch, $target));
 
-        $current = $this->converter->oklchToRgb($oklch);
-        $clipped = $this->clipRgb($current);
+        return $this->isInGamut($channels) ? $oklch : $this->toOklch($target, $this->clipRgb($channels), $oklch->a);
+    }
 
-        if ($this->converter->calculateDeltaE($current, $clipped) < 0.02) {
-            return $this->converter->rgbToOklch($clipped);
+    public function localMinde(OklchColor $oklch, string $target = 'srgb'): OklchColor
+    {
+        [$lightness, $maxChroma, $hue] = $this->oklchCoordinates($oklch, $target);
+
+        if ($lightness >= 1.0) {
+            return new OklchColor(100.0, 0.0, null, $oklch->a);
         }
 
-        $bestClipped = null;
+        if ($lightness <= 0.0) {
+            return new OklchColor(0.0, 0.0, null, $oklch->a);
+        }
 
-        while ($maxChroma - $minChroma > 0.0001) {
-            $testChroma = ($minChroma + $maxChroma) / 2.0;
-            $testColor  = new OklchColor(
-                l: $oklch->l,
-                c: $testChroma,
-                h: $oklch->h,
-                a: $oklch->a,
-            );
+        $current = $this->router->convertChannels('oklch', $target, $lightness, $maxChroma, $hue);
+        if ($this->isInGamut($current)) {
+            return $oklch;
+        }
 
-            $current = $this->converter->oklchToRgb($testColor);
-            $clipped = $this->clipRgb($current);
+        $clipped = $this->clipRgb($current);
+        if ($this->deltaEOk($target, $current, $clipped) < self::LOCAL_MINDE_JND) {
+            return $this->toOklch($target, $clipped, $oklch->a);
+        }
 
-            $r = $current->r ?? 0.0;
-            $g = $current->g ?? 0.0;
-            $b = $current->b ?? 0.0;
+        $minChroma  = 0.0;
+        $minInGamut = true;
 
-            $isInGamut = $r >= 0.0 && $r <= 1.0 && $g >= 0.0 && $g <= 1.0 && $b >= 0.0 && $b <= 1.0;
+        while ($maxChroma - $minChroma > self::LOCAL_MINDE_EPSILON) {
+            $chroma  = $minChroma + (($maxChroma - $minChroma) / 2.0);
+            $current = $this->router->convertChannels('oklch', $target, $lightness, $chroma, $hue);
 
-            $deltaE = $this->converter->calculateDeltaE($current, $clipped);
-
-            if ($isInGamut || $deltaE < 0.02) {
-                $minChroma   = $testChroma;
-                $bestClipped = $clipped;
+            if ($minInGamut && $this->isInGamut($current)) {
+                $minChroma = $chroma;
 
                 continue;
             }
 
-            $maxChroma = $testChroma;
+            $clipped = $this->clipRgb($current);
+            $deltaE  = $this->deltaEOk($target, $current, $clipped);
+
+            if ($deltaE < self::LOCAL_MINDE_JND) {
+                if (self::LOCAL_MINDE_JND - $deltaE < self::LOCAL_MINDE_EPSILON) {
+                    break;
+                }
+
+                $minInGamut = false;
+                $minChroma  = $chroma;
+
+                continue;
+            }
+
+            $maxChroma = $chroma;
         }
 
-        return $this->converter->rgbToOklch($bestClipped ?? $clipped);
+        return $this->toOklch($target, $clipped, $oklch->a);
     }
 
-    private function clipRgb(RgbColor $rgb): RgbColor
+    /** @return array{float, float, float} */
+    private function oklchCoordinates(OklchColor $color, string $target): array
     {
-        return new RgbColor(
-            r: $this->converter->clamp($rgb->r ?? 0.0, 1.0),
-            g: $this->converter->clamp($rgb->g ?? 0.0, 1.0),
-            b: $this->converter->clamp($rgb->b ?? 0.0, 1.0),
-            a: $rgb->a,
-        );
+        if ($target !== 'srgb' && $target !== 'display-p3') {
+            throw new UnsupportedColorSpace($target);
+        }
+
+        $lightness = $color->lValue();
+        $chroma    = $color->cValue();
+        $hue       = $color->hValue();
+
+        if (! is_finite($lightness) || ! is_finite($chroma) || ! is_finite($hue)) {
+            throw new InvalidColorChannel('Gamut mapping requires finite OKLCh channels.');
+        }
+
+        return [$lightness / 100.0, max(0.0, $chroma), $this->converter->normalizeHue($hue)];
+    }
+
+    /** @param array{float, float, float} $channels */
+    private function isInGamut(array $channels): bool
+    {
+        foreach ($channels as $channel) {
+            if ($channel >= -self::RGB_EPSILON && $channel <= 1.0 + self::RGB_EPSILON) {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array{float, float, float} $channels
+     * @return array{float, float, float}
+     */
+    private function clipRgb(array $channels): array
+    {
+        return [
+            $this->converter->clamp($channels[0], 1.0),
+            $this->converter->clamp($channels[1], 1.0),
+            $this->converter->clamp($channels[2], 1.0),
+        ];
+    }
+
+    /**
+     * @param array{float, float, float} $current
+     * @param array{float, float, float} $clipped
+     */
+    private function deltaEOk(string $space, array $current, array $clipped): float
+    {
+        [$l1, $a1, $b1] = $this->router->convertChannels($space, 'oklab', ...$current);
+        [$l2, $a2, $b2] = $this->router->convertChannels($space, 'oklab', ...$clipped);
+
+        return sqrt(($l1 - $l2) ** 2 + ($a1 - $a2) ** 2 + ($b1 - $b2) ** 2);
+    }
+
+    /** @param array{float, float, float} $channels */
+    private function toOklch(string $space, array $channels, float $alpha): OklchColor
+    {
+        [$lightness, $chroma, $hue] = $this->router->convertChannels($space, 'oklch', ...$channels);
+
+        return new OklchColor($lightness * 100.0, $chroma, $hue, $alpha);
     }
 }

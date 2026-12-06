@@ -173,7 +173,7 @@ $rotated   = $manipulator->spin($color, 30.0);
 
 ### Gamut mapping
 
-`GamutMapper` maps out-of-sRGB-gamut colors back into gamut using two algorithms from CSS Color Level 4.
+`GamutMapper` maps colors into sRGB or Display P3 using channel clipping or CSS Color 4 Local MINDE.
 
 ```php
 use Bugo\Iris\Operations\GamutMapper;
@@ -183,10 +183,11 @@ $mapper = new GamutMapper();
 $oklch  = new OklchColor(l: 70.0, c: 0.35, h: 30.0, a: 1.0);
 
 $clipped = $mapper->clip($oklch);
-$mapped  = $mapper->localMinde($oklch);
+$mapped  = $mapper->localMinde($oklch, target: 'display-p3');
 ```
 
-Both methods accept and return `OklchColor`. For other spaces, convert to `OklchColor` first.
+Both methods accept and return `OklchColor` and preserve alpha. The default target is `'srgb'`.
+Use `SpaceRouter::convertChannels()` to obtain RGB channels in the target space. Divide the OKLCh lightness by `100` when passing it to the router.
 
 ### CSS `color-mix()` interpolation
 

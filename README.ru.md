@@ -174,7 +174,7 @@ $rotated   = $manipulator->spin($color, 30.0);
 
 ### Гамут-маппинг
 
-`GamutMapper` возвращает выходящие за пределы sRGB-гамута цвета обратно в гамут двумя алгоритмами из CSS Color Level 4.
+`GamutMapper` отображает цвета в охват sRGB или Display P3 с помощью отсечения каналов или Local MINDE из CSS Color 4.
 
 ```php
 use Bugo\Iris\Operations\GamutMapper;
@@ -184,10 +184,11 @@ $mapper = new GamutMapper();
 $oklch  = new OklchColor(l: 70.0, c: 0.35, h: 30.0, a: 1.0);
 
 $clipped = $mapper->clip($oklch);
-$mapped  = $mapper->localMinde($oklch);
+$mapped  = $mapper->localMinde($oklch, target: 'display-p3');
 ```
 
-Оба метода принимают и возвращают `OklchColor`. Для других пространств сначала конвертируйте цвет в `OklchColor`.
+Оба метода принимают и возвращают `OklchColor` и сохраняют альфу. Пространство назначения по умолчанию — `'srgb'`.
+Чтобы получить RGB-каналы в целевом пространстве, используйте `SpaceRouter::convertChannels()`, передав светлоту OKLCh, делённую на `100`.
 
 ### Интерполяция CSS `color-mix()`
 
