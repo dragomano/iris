@@ -64,10 +64,12 @@ final readonly class SpaceRouter
             return [$converter->gamP3($c1), $converter->gamP3($c2), $converter->gamP3($c3)];
         }
 
+        // @mago-format-ignore-next
         $xyz = match (true) {
-            $sourceSpace === 'hsl', $sourceSpace === 'hwb' => $converter->srgbToXyzD65(...$this->toSrgb($sourceSpace, $c1, $c2, $c3)),
-            $sourceUsesD50 => $this->toXyzD50($sourceSpace, $c1, $c2, $c3),
-            default        => $this->convertToXyzD65($sourceSpace, $c1, $c2, $c3),
+            $sourceSpace === 'hsl',
+            $sourceSpace === 'hwb' => $converter->srgbToXyzD65(...$this->toSrgb($sourceSpace, $c1, $c2, $c3)),
+            $sourceUsesD50         => $this->toXyzD50($sourceSpace, $c1, $c2, $c3),
+            default                => $this->convertToXyzD65($sourceSpace, $c1, $c2, $c3),
         };
 
         if ($sourceUsesD50 !== $targetUsesD50) {
@@ -91,7 +93,7 @@ final readonly class SpaceRouter
             'prophoto-rgb'      => $this->colorSpaceConverter->prophotoChannelsToRgb($c1, $c2, $c3, $opacity),
             'rec2020'           => $this->colorSpaceConverter->rec2020ChannelsToRgb($c1, $c2, $c3, $opacity),
             'xyz', 'xyz-d65'    => $this->colorSpaceConverter->xyzD65ToRgb(new XyzColor($c1, $c2, $c3), $opacity),
-            'xyz-d50' => $this->colorSpaceConverter->xyzD50ToRgb(
+            'xyz-d50'           => $this->colorSpaceConverter->xyzD50ToRgb(
                 new XyzColor($c1, $c2, $c3, whitePoint: XyzWhitePoint::D50),
                 $opacity,
             ),

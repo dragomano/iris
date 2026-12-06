@@ -9,6 +9,11 @@ on:
     paths:
       - "src/**"
       - "tests/**"
+      - "composer.json"
+      - "phpunit.xml"
+      - "mago.toml"
+      - "rector.php"
+      - ".github/workflows/coverage.yml"
 
 permissions:
   contents: write
@@ -19,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        php: [8.2, 8.3, 8.4, 8.5]
+        php: ['8.2', '8.3', '8.4', '8.5']
 
     runs-on: ${{ matrix.os }}
 
@@ -33,15 +38,22 @@ jobs:
           coverage: ${{ matrix.os == 'ubuntu-latest' && matrix.php == '8.5' && 'xdebug' || 'none' }}
 
       - name: Install dependencies
-        run: composer install
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Check platform requirements
+        run: composer check-platform-reqs
+
+      - name: Run tests
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" = "ubuntu-latest" ] && [ "${{ matrix.php }}" = "8.5" ]; then
+            composer test -- --coverage-clover build/logs/clover.xml
+          else
+            composer test
+          fi
 
       - name: Run Mago format check
         run: composer run format-check
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Run Mago lint
-        run: composer run lint
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -50,17 +62,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Run Rector
-        run: composer run rector
+      - name: Run Mago lint
+        run: composer run lint
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Run tests
-        shell: bash
-        run: |
-          if [ "${{ matrix.os }}" = "ubuntu-latest" ] && [ "${{ matrix.php }}" = "8.5" ]; then
-            vendor/bin/pest --colors=always --coverage-clover build/logs/clover.xml
-          else
-            vendor/bin/pest --colors=always
-          fi
+      - name: Check Rector
+        run: composer check
 
       - name: Upload coverage results to Coveralls
         if: matrix.os == 'ubuntu-latest' && matrix.php == '8.5'

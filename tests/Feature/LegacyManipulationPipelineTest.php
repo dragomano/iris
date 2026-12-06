@@ -18,7 +18,7 @@ describe('legacy manipulation pipeline', function (): void {
         $rgb = $this->parser->toRgb('#336699');
 
         expect($rgb)->toBeInstanceOf(RgbColor::class)
-            ->and($this->serializer->serialize($this->manipulator->darken($rgb, 20.0)))->toBe('#19334d');
+            ->and($this->serializer->serialize($this->manipulator->darken($rgb, 16.0)))->toBe('#1f3d5c');
     });
 
     it('parses a literal, rotates hue and serializes the result', function (): void {

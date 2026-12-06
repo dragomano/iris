@@ -238,17 +238,17 @@ final readonly class ColorMixResolver
         $delta = $right - $left;
 
         $adjustment = match ($method) {
-            'longer' => match (true) {
-                $delta > 0.0 && $delta < 180.0 => -360.0,
+            'longer'     => match (true) {
+                $delta > 0.0 && $delta < 180.0   => -360.0,
                 $delta > -180.0 && $delta <= 0.0 => 360.0,
-                default => 0.0,
+                default                          => 0.0,
             },
             'increasing' => $delta < 0.0 ? 360.0 : 0.0,
             'decreasing' => $delta > 0.0 ? -360.0 : 0.0,
-            default => match (true) {
-                $delta > 180.0 => -360.0,
+            default      => match (true) {
+                $delta > 180.0  => -360.0,
                 $delta < -180.0 => 360.0,
-                default => 0.0,
+                default         => 0.0,
             },
         };
 

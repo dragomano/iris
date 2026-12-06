@@ -264,10 +264,12 @@ final readonly class Serializer
 
         if (
             count($method) !== 2
-            && (count($method) !== 4
-            || $method[3] !== 'hue'
-            || ! in_array($space, ['hsl', 'hwb', 'lch', 'oklch'], true)
-            || ! in_array($hueMethod, ['shorter', 'longer', 'increasing', 'decreasing'], true))
+            && (
+                count($method) !== 4
+                || $method[3] !== 'hue'
+                || ! in_array($space, ['hsl', 'hwb', 'lch', 'oklch'], true)
+                || ! in_array($hueMethod, ['shorter', 'longer', 'increasing', 'decreasing'], true)
+            )
         ) {
             return null;
         }
@@ -289,6 +291,7 @@ final readonly class Serializer
             return ColorParsingStatus::Deferred;
         }
 
+        // @mago-format-ignore-next
         [$a, $leftWeight]  = $this->parseColorWithPercentage($left);
         [$b, $rightWeight] = $this->parseColorWithPercentage(substr($operands, $separator + 1));
 
@@ -302,7 +305,8 @@ final readonly class Serializer
 
         $leftWeight  ??= 1.0 - ($rightWeight ?? 0.5);
         $rightWeight ??= 1.0 - $leftWeight;
-        $total         = $leftWeight + $rightWeight;
+
+        $total = $leftWeight + $rightWeight;
 
         if ($total === 0.0) {
             return ColorParsingStatus::Deferred;
